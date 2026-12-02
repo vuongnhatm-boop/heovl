@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>T-Fighter UPD5</title>
+    <title>T-Fighter UPD6.5</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://fonts.googleapis.com/css2?family=Courier+Prime:ital,wght@0,400;0,700;1,700&family=Inter:wght@500;700;900&display=swap" rel="stylesheet">
     <style>
@@ -514,7 +514,7 @@
 
     <!-- ===== MENU GAME: TEA FIGHTER ===== -->
     <div id="menuScreen" class="menu-screen">
-        <div class="menu-title"><span class="lg-top">T-Fighter</span><span class="lg-bot">UPD5</span></div>
+        <div class="menu-title"><span class="lg-top">T-Fighter</span><span class="lg-bot">UPD6.5</span></div>
 
         <svg viewBox="0 0 640 240" style="width:min(640px,90vw);max-height:34vh" xmlns="http://www.w3.org/2000/svg">
             <defs>
@@ -2174,7 +2174,7 @@
         function updateProjectiles() {
             for (let i = projectiles.length - 1; i >= 0; i--) {
                 const p = projectiles[i];
-                const target = p.owner === player ? bot : player;
+                const target = (window.__waveEnemyHook && window.__waveEnemyHook(p.owner)) || (p.owner === player ? bot : player);   // [UPD11] hook Wave
                 p.age++;
 
                 if (p.kind === 'orb') {
@@ -3198,7 +3198,7 @@
             t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
             return ((t ^ t >>> 14) >>> 0) / 4294967296;
         };
-        const enemyOf = (s) => s.isClone ? enemyOf(s.owner) : (s === player ? bot : player);
+        const enemyOf = (s) => (window.__waveEnemyHook && window.__waveEnemyHook(s)) || (s.isClone ? enemyOf(s.owner) : (s === player ? bot : player));   // [UPD11] hook Wave (không làm gì ngoài chế độ Wave)
         const nowMs = () => performance.now();
         const isMobile = () => document.body.classList.contains('mobile-mode');
 
@@ -4866,7 +4866,7 @@
             for (let i = projectiles.length - 1; i >= 0; i--) {
                 const p = projectiles[i];
                 if (p.kind !== 'bomb') continue;
-                const tgt = p.owner === player ? bot : player;
+                const tgt = (window.__waveEnemyHook && window.__waveEnemyHook(p.owner)) || (p.owner === player ? bot : player);   // [UPD11] hook Wave
                 if (Math.hypot(tgt.x - p.x, (tgt.y - 60) - p.y) > R) {
                     // ngoài 1/4 map: bay thẳng theo hướng ném, chưa dò mục tiêu
                     p.dir = p.dir || (p.owner.facing || 1);
@@ -9612,9 +9612,2098 @@
 
             console.info('[UPD9] Ghost nội tại Ảnh Ảo (né 20%) + Space đánh thường stun 0,1s loaded.');
 
+            // =====================================================================
+            // [UPD11 APPEND-ONLY PATCH] CHẾ ĐỘ WAVE (SINH TỒN)
+            //  - Thanh "Wave" ở menu + trang chọn 1/2 người + dùng lại màn chọn nhân vật 1P / 2P có sẵn.
+            //  - Quái = Stickman thật (cùng lớp, cùng hệ thống di chuyển / đánh thường / Smash / kỹ năng của người chơi),
+            //    điều khiển bằng bộ AI gọi đúng các hàm triggerAttack / triggerSkill / phím chạy như người chơi bấm (không có hệ thống chiến đấu riêng).
+            //  - Mọi thay đổi chỉ có hiệu lực khi WV.on = true; ngoài chế độ Wave game chạy y như cũ.
+            // =====================================================================
+            const WV = { on: false, n: 1, cfg: null, pending: null, picked: false, w: 0, phase: 'idle', timer: 0, monsters: [], kills: 0, total: 0, over: false, frame: 0, dummy: null, savedBotX: 0 };
+            const WAVE_MAX = 50;
+            const waveCount = (w) => 5 + 2 * ((w - 1) % 5);                                     // N_w = 5 + 2(w - s)
+            const waveSize = (w) => [1, 1, 1, 1, 1.5, 1.5, 2, 2, 2.3, 2.5][Math.floor((w - 1) / 5)];
+            function waveStats(w) {                                                              // HP/DMG theo % của chỉ số gốc: +2 điểm % mỗi wave, mốc bảng = mức tối thiểu
+                const T_HP = { 1: 10, 6: 20, 11: 30, 16: 40, 21: 50, 26: 50, 31: 60, 36: 70, 41: 80, 46: 100 };
+                const T_DM = { 1: 10, 6: 20, 11: 30, 16: 40, 21: 40, 26: 50, 31: 55, 36: 60, 41: 65, 46: 80 };
+                let hp = 0, dm = 0;
+                for (let i = 1; i <= w; i++) {
+                    hp = i === 1 ? T_HP[1] : hp + 2; dm = i === 1 ? T_DM[1] : dm + 2;
+                    if (T_HP[i] !== undefined) hp = Math.max(hp, T_HP[i]);
+                    if (T_DM[i] !== undefined) dm = Math.max(dm, T_DM[i]);
+                }
+                return { hp, dm };
+            }
+            const isWP = (f) => !!f && (f === player || (twoPlayer && f === bot));
+            const rootOf = (a) => (a && a.isClone && a.owner) ? a.owner : a;
+            const wavePlayers = () => twoPlayer ? [player, bot] : [player];
+            const aliveWP = () => WV.on ? wavePlayers().filter(p => !p._wDead && p.hp > 0) : [];
+
+            // ---------- chọn mục tiêu (gắn vào enemyOf qua hook 1 dòng) ----------
+            function nearestMonster(s) {
+                let best = null, bs = 1e9;
+                for (const m of WV.monsters) {
+                    if (m._wDying || m.hp <= 0) continue;
+                    const dx = m.x - s.x, sc = Math.abs(dx) + Math.abs(m.y - s.y) * 0.5 + ((dx * s.facing < -20) ? 350 : 0);
+                    if (sc < bs) { bs = sc; best = m; }
+                }
+                return best;
+            }
+            function monsterTarget(m) {
+                const t = m._tgt;
+                if (t && !t._wDead && t.hp > 0) return t;
+                const a = aliveWP();
+                return a.length ? a[0] : WV.dummy;
+            }
+            window.__waveEnemyHook = function (s) {
+                if (!WV.on || !s) return undefined;
+                if (s.isClone && s.owner) return window.__waveEnemyHook(s.owner);
+                if (s.isMonster) return monsterTarget(s);
+                if (isWP(s)) return nearestMonster(s) || WV.dummy;
+                return undefined;
+            };
+
+            // ---------- chặn sát thương đồng đội / quái đánh quái / xác / bất tử ----------
+            const SKILL_TH_FIX = { ghost: 1, ghostform: 1, time: 1 };   // chiêu của các nhân vật này gọi takeHit với số cố định (không dùng skillMult) -> nhân hệ số wave tại đây
+            const blockedHit = (tgt, att) => {
+                if (!WV.on) return false;
+                if (tgt._waveOff || tgt._wDead || tgt._wDying) return true;
+                if (tgt._wInvul && nowMs() < tgt._wInvul) return true;
+                const a = rootOf(att);
+                if (a) { if (isWP(tgt) && isWP(a)) return true; if (tgt.isMonster && a.isMonster) return true; }
+                return false;
+            };
+            const _tbn11 = SP.tryBlockNormal;
+            SP.tryBlockNormal = function (attacker) { if (blockedHit(this, attacker)) return true; return _tbn11.apply(this, arguments); };
+            const _th11 = SP.takeHit;
+            SP.takeHit = function (damage, kx, ky, heavy, attacker, isSkill) {
+                if (WV.on) {
+                    if (blockedHit(this, attacker)) return;
+                    const a = rootOf(attacker);
+                    if (a && a.isMonster && isSkill && SKILL_TH_FIX[a.charId] && damage > 0) damage = damage * a._wDmg;
+                }
+                return _th11.apply(this, arguments);
+            };
+            const _ff11 = SP.freezeFor;
+            SP.freezeFor = function (frames, kind, owner) { if (WV.on && owner && blockedHit(this, owner)) return; return _ff11.apply(this, arguments); };
+            const _gh11 = SP.getHeld;
+            SP.getHeld = function (owner) { if (WV.on && owner && blockedHit(this, owner)) return; return _gh11.apply(this, arguments); };
+            const _gst11 = gStun;
+            gStun = function (o, frames, owner) { if (WV.on && owner && blockedHit(o, owner)) return false; return _gst11.apply(this, arguments); };
+            ['triggerAttack', 'triggerJump', 'triggerDash', 'triggerGuard', 'triggerSkill'].forEach(fn => {
+                const prev = SP[fn];
+                SP[fn] = function () { if (WV.on && (this._wDead || this._waveOff || this._wDying)) return; return prev.apply(this, arguments); };
+            });
+
+            // ---------- tạo quái ----------
+            const EMPTY_KEYS = {};
+            function waveCharIds() { return Object.keys(CHARACTERS); }
+            function makeMonster(charId, x, w) {
+                const m = new Stickman({ name: 'Quái', x, facing: -1, color: '#1e1b18', accentColor: '#dc2626', isBot: false });
+                initExtra(m);
+                setupFighter(m, charId, 'p2');                       // ngoại hình, màu, tốc độ gốc của đúng nhân vật
+                m.cdAt = { KeyU: 0, KeyI: 0, KeyO: Infinity };      // bảng hồi chiêu RIÊNG của quái (initExtra mặc định dùng chung bảng của người chơi); O bị khóa vĩnh viễn
+                m.isMonster = true; m.isP2 = true;                  // isP2: không ghi combo vào HUD người chơi
+                const st = waveStats(w), sz = waveSize(w);
+                m._sz = sz; m._wDmg = st.dm / 100;
+                m.maxHp = BASE_HP * HP_MULT * st.hp / 100; m.hp = m.maxHp;
+                m.skillMult = m._wDmg; m.dmgMult = m._wDmg;           // hệ số damage của wave: đánh thường (atkMult) + kỹ năng (skillMult)
+                m._vk = {}; m._think = 20 + (Math.random() * 20 | 0); m._rest = 0; m._sp = 55 + (Math.random() * 40 | 0);
+                m.y = groundY; m.grounded = true; m.state = 'idle';
+                return m;
+            }
+            function spawnPositions(n, sz) {
+                const lo = leftWall + 110, hi = rightWall - 110, span = hi - lo, ps = aliveWP(), out = [];
+                for (let i = 0; i < n; i++) {
+                    let x = lo + (i + 0.5) * span / n + rr(-30, 30);
+                    for (const p of ps) if (Math.abs(x - p.x) < 320) x = (x >= p.x) ? p.x + 320 : p.x - 320;
+                    out.push(clamp(x, lo, hi));
+                }
+                const minD = 70 * sz;                                  // không chồng lên nhau
+                for (let k = 0; k < 12; k++) for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+                    const d = out[j] - out[i];
+                    if (Math.abs(d) < minD) { const push = (minD - Math.abs(d)) / 2 + 1, sg = d >= 0 ? 1 : -1; out[i] = clamp(out[i] - sg * push, lo, hi); out[j] = clamp(out[j] + sg * push, lo, hi); }
+                }
+                return out.sort(() => Math.random() - 0.5);
+            }
+            function spawnWave(w) {
+                const n = waveCount(w), ids = waveCharIds(), xs = spawnPositions(n, waveSize(w));
+                WV.monsters.length = 0; WV.kills = 0; WV.total = n;
+                for (let i = 0; i < n; i++) {
+                    const m = makeMonster(ids[Math.floor(Math.random() * ids.length)], xs[i], w);
+                    m._tgt = null; WV.monsters.push(m);
+                    ripples.push({ x: m.x, y: m.y - 4, r: 8, max: 70 * m._sz, life: 20, maxLife: 20, col: '#dc2626' });
+                    spawnDust(m.x, m.y, 8, 0);
+                }
+                camera.triggerShake(6);
+            }
+
+            // ---------- AI quái: chỉ "bấm phím" như người chơi, nhịp theo khung hình của game ----------
+            const REACH_BY_CHAR = { space: 380 };
+            const skillReady = (m, id) => {
+                const now = nowMs();
+                if (isG(m)) { const key = ({ KeyU: 'slash', KeyI: 'hac' })[id]; return !!key && now >= gs(m).cd[key]; }
+                return now >= m.cdAt[id];
+            };
+            function retarget(m) {
+                const ps = aliveWP();
+                if (!ps.length) { m._tgt = null; return; }
+                if (m._tgt && !m._tgt._wDead && m._tgt.hp > 0 && (WV.frame + (m._id | 0)) % 120 !== 0) return;
+                let best = ps[0], bs = 1e9;
+                ps.forEach(p => {                                      // phân bổ mục tiêu: gần + ít quái đang nhắm
+                    const load = WV.monsters.reduce((c, o) => c + (o !== m && o._tgt === p && !o._wDying ? 1 : 0), 0);
+                    const sc = Math.abs(p.x - m.x) + 240 * load;
+                    if (sc < bs) { bs = sc; best = p; }
+                });
+                m._tgt = best;
+            }
+            function monsterAI(m, tgt) {
+                const vk = m._vk; vk.KeyA = false; vk.KeyD = false;
+                if (m.frozen || tgt === WV.dummy) return vk;
+                const dx = tgt.x - m.x, dist = Math.abs(dx);
+                if (m._sp > 0) { m._sp--; m.facing = dx >= 0 ? 1 : -1; return vk; }
+                const st = m.state;
+                if (st === 'attack') {
+                    m._wasAtk = true;
+                    if (m.comboStep !== m._chainFor) { m._chainFor = m.comboStep; m._chainDone = false; }
+                    if (!m._chainDone && m.attackPhase !== 'anticipation' && m.comboStep < 3) {      // nối combo bằng đúng cơ chế queuedNextCombo -> có Smash (đòn 3)
+                        m._chainDone = true;
+                        if (dist < 150 && Math.random() < (m.comboStep === 1 ? 0.6 : 0.55)) m.triggerAttack();
+                    }
+                    return vk;
+                }
+                if (m._wasAtk) { m._wasAtk = false; m._chainFor = 0; m._rest = 28 + (Math.random() * 34 | 0); }
+                if (st !== 'idle' && st !== 'run') return vk;
+                const reach = REACH_BY_CHAR[m.charId] || 84;
+                if (m._rest > 0) { m._rest--; m.facing = dx >= 0 ? 1 : -1; return vk; }
+                if (--m._think <= 0) {
+                    m._think = 10 + (Math.random() * 14 | 0);
+                    const ws = WV.w, d = CHAR_SKILLS[m.charId] || {}, c = [];
+                    if (ws >= 6 && m.grounded) {                      // Wave 6-10: U · Wave 11+: U, I · không bao giờ O
+                        if (d.KeyU && skillReady(m, 'KeyU') && dist > 130 && dist < 560) c.push('KeyU');
+                        if (ws >= 11 && d.KeyI && skillReady(m, 'KeyI') && dist > 110 && dist < WORLD_S() / 3) c.push('KeyI');
+                    }
+                    if (c.length && Math.random() < 0.5) { m.triggerSkill(c[Math.random() * c.length | 0]); if (m.state === 'cast') { m._rest = 40; return vk; } }
+                    if (dist <= reach && Math.random() < 0.75) { m.facing = dx >= 0 ? 1 : -1; m.triggerAttack(); if (m.state === 'attack') return vk; }
+                    else if (tgt.y < m.y - 100 && m.grounded && dist < 260 && Math.random() < 0.5) m.triggerJump();
+                }
+                if (dist > reach * 0.92) {
+                    vk[dx > 0 ? 'KeyD' : 'KeyA'] = true;
+                    if (WV.frame % 45 === 0) {                        // chống kẹt địa hình: chạy mà không nhúc nhích -> nhảy
+                        if (m._lx !== undefined && Math.abs(m.x - m._lx) < 6 && m.grounded) m.triggerJump();
+                        m._lx = m.x;
+                    }
+                } else m.facing = dx >= 0 ? 1 : -1;
+                return vk;
+            }
+            function stepWithShift(att, tgt, fn) {                     // vùng va chạm tỉ lệ kích thước quái: lùi/tiến mục tiêu đúng phần thân to hơn trong lúc kiểm tra đòn
+                const big = att.isMonster ? att._sz : (tgt && tgt.isMonster ? tgt._sz : 1);
+                let sh = 0;
+                if (big > 1 && tgt && tgt !== WV.dummy) { sh = Math.sign(att.x - tgt.x) * (big - 1) * 20; tgt.x += sh; }
+                try { return fn(); } finally { if (sh) tgt.x -= sh; }
+            }
+            const _upd11 = SP.update;
+            function monsterStep(m) {
+                const tgt = monsterTarget(m), vk = monsterAI(m, tgt);
+                stepWithShift(m, tgt, () => _upd11.call(m, tgt, vk));
+            }
+            function killMonster(m) {
+                m._wDying = true; m._deadT = 0; WV.kills++;
+                if (m.state !== 'knockdown') { m.state = 'knockdown'; m.stateTimer = 46; m.vy = -6; m.grounded = false; m.attackPhase = 'none'; }
+                m.castType = null; m.frozen = null; m.heldBy = null;
+                spawnFloatingText(m.x, m.y - 150 * m._sz, 'HẠ GỤC!', '#b91c1c', 1.0);
+            }
+            function dyingStep(m) {
+                if (m.stateTimer < 3) m.stateTimer = 3;                // giữ nằm, không để cơ chế cũ tự hồi máu
+                if (m.grounded && m.state === 'knockdown' && m.stateTimer <= 3) {
+                    m.vx = 0; m.computeSkeletonPose(); if (++m._deadT > 42) m._rm = true;
+                } else { _upd11.call(m, WV.dummy, EMPTY_KEYS); }
+                if (m._rm) {
+                    for (let i = 0; i < 10; i++) particles.push({ type: 'spark', x: m.x + rr(-20, 20), y: m.y - rr(5, 60), vx: rr(-4, 4), vy: rr(-5, 0), length: 10, color: m.accentColor, alpha: 1, decay: 0.05 });
+                    spawnDust(m.x, m.y, 8, 0);
+                }
+            }
+            function separateMonsters() {
+                const a = WV.monsters.filter(m => !m._wDying && m.grounded);
+                for (let i = 0; i < a.length; i++) for (let j = i + 1; j < a.length; j++) {
+                    const A = a[i], B = a[j]; if (Math.abs(A.y - B.y) > 80) continue;
+                    const d = B.x - A.x, minD = 34 * (A._sz + B._sz);
+                    if (Math.abs(d) < minD) {
+                        const sg = d === 0 ? (Math.random() < 0.5 ? -1 : 1) : Math.sign(d), push = (minD - Math.abs(d)) * 0.25;
+                        A.x = clamp(A.x - sg * push, leftWall, rightWall); B.x = clamp(B.x + sg * push, leftWall, rightWall);
+                    }
+                }
+            }
+            function monstersTick() {
+                const arr = WV.monsters;
+                for (let i = arr.length - 1; i >= 0; i--) {
+                    const m = arr[i]; m._id = i;
+                    if (m._wDying) { dyingStep(m); if (m._rm) arr.splice(i, 1); continue; }
+                    if (m.hp <= 0) { killMonster(m); continue; }
+                    retarget(m); monsterStep(m);
+                    if (m.hp <= 0) killMonster(m);
+                }
+                separateMonsters();
+            }
+
+            // ---------- người chơi: 3 mạng, hồi sinh, loại ----------
+            function respawnPlayer(p) {
+                const partner = wavePlayers().find(o => o !== p && !o._wDead);
+                p.x = clamp(partner ? partner.x + (Math.random() < 0.5 ? -90 : 90) : leftWall + WORLD_SPAN * (p === player ? 0.43 : 0.57), leftWall + 40, rightWall - 40);
+                p.y = groundY; p.vx = 0; p.vy = 0; p.grounded = true; p.state = 'idle'; p.stateTimer = 0; p.attackPhase = 'none'; p.comboStep = 0;
+                p.castType = null; p.beam = null; p.frozen = null; p.heldBy = null; p.scaleX = 1; p.scaleY = 1; p.hp = p.maxHp;
+                p._wDead = null; p._wInvul = nowMs() + 2600;
+                updateHealthUI();
+                ripples.push({ x: p.x, y: p.y - 60, r: 10, max: 140, life: 22, maxLife: 22, col: '#facc15' });
+                spawnFloatingText(p.x, p.y - 190, 'HỒI SINH!', '#16a34a', 1.2);
+            }
+            function playersTick() {
+                wavePlayers().forEach(p => {
+                    if (!p._wDead && p.hp <= 0) {
+                        p._wLives = Math.max(0, p._wLives - 1);
+                        p._wDead = p._wLives > 0 ? 'respawn' : 'out'; p._wDeadT = 0;
+                        p.castType = null; p.frozen = null; p.heldBy = null; p.beam = null; p.attackPhase = 'none';
+                        if (p.state !== 'knockdown') { p.state = 'knockdown'; p.stateTimer = 46; p.vy = -6; p.grounded = false; }
+                        spawnFloatingText(p.x, p.y - 190, p._wLives > 0 ? `MẤT 1 MẠNG (còn ${p._wLives})` : 'BỊ LOẠI!', '#dc2626', 1.3);
+                    }
+                    if (p._wDead === 'respawn' && ++p._wDeadT > 95) respawnPlayer(p);
+                });
+            }
+
+            // ---------- bọc update / draw / camera / vòng lặp ----------
+            SP.update = function (opponent, inputKeys) {
+                if (!WV.on) return _upd11.apply(this, arguments);
+                if (this._waveOff) return;
+                if (this.isMonster) return;                                 // quái chỉ được cập nhật trong waveTick (một lần / khung)
+                if (isWP(this)) {
+                    if (this._wDead) {
+                        if (this.stateTimer < 3) this.stateTimer = 3;
+                        if (this.state === 'knockdown' && this.grounded && this.stateTimer <= 3) { this.vx = 0; this.computeSkeletonPose(); return; }
+                    }
+                    const opp = nearestMonster(this) || WV.dummy;
+                    return stepWithShift(this, opp, () => _upd11.call(this, opp, inputKeys));
+                }
+                return _upd11.apply(this, arguments);
+            };
+            const _draw11 = SP.draw;
+            function drawHeart(c, x, y, s, on) {
+                c.save(); c.translate(x, y); c.scale(s, s); c.beginPath();
+                c.moveTo(0, 5); c.bezierCurveTo(-11, -3, -6, -12, 0, -6); c.bezierCurveTo(6, -12, 11, -3, 0, 5); c.closePath();
+                c.fillStyle = on ? '#dc2626' : 'rgba(75,85,99,.55)'; c.fill(); c.lineWidth = 2; c.strokeStyle = '#1e1b18'; c.stroke(); c.restore();
+            }
+            function drawMonsters(c) {
+                for (const m of WV.monsters) {
+                    const sz = m._sz; c.save();
+                    c.translate(m.x, m.y); c.scale(sz, sz); c.translate(-m.x, -m.y);
+                    _draw11.call(m, c); c.restore();
+                    if (!m._wDying) {                                          // thanh máu quái
+                        const w = 46 * Math.max(1, sz * 0.8), x = m.x - w / 2, y = m.y - 132 * sz - 10, r = clamp(m.hp / m.maxHp, 0, 1);
+                        c.save(); c.fillStyle = '#1f2937'; c.fillRect(x - 1, y - 1, w + 2, 7);
+                        c.fillStyle = r > 0.5 ? '#16a34a' : (r > 0.25 ? '#f59e0b' : '#dc2626'); c.fillRect(x, y, w * r, 5); c.restore();
+                    }
+                }
+            }
+            SP.draw = function (c) {
+                if (!WV.on) return _draw11.call(this, c);
+                if (this === bot) { drawMonsters(c); if (this._waveOff) return; }
+                if (this._waveOff || this.isMonster) return;
+                if (isWP(this)) {
+                    const inv = this._wInvul && nowMs() < this._wInvul && (WV.frame % 10 < 5);
+                    if (inv) { c.save(); c.globalAlpha *= 0.5; }
+                    _draw11.call(this, c);
+                    if (inv) c.restore();
+                    const n = this._wLives | 0;
+                    for (let i = 0; i < 3; i++) drawHeart(c, this.x + (i - 1) * 24, this.y - 196, 1.15, i < n);
+                    return;
+                }
+                return _draw11.call(this, c);
+            };
+            const _camUpd11 = camera.update;
+            camera.update = function (p1, p2) {
+                if (WV.on) { const a = aliveWP(); p1 = a[0] || player; p2 = a[1] || p1; }
+                return _camUpd11.call(this, p1, p2);
+            };
+
+            // ---------- giao diện (HUD, banner, màn kết thúc) ----------
+            const wvStyle = document.createElement('style');
+            wvStyle.textContent = `
+              body.wave-mode #matchClock { display:none !important; }
+              body.wave-mode #toggleBotBtn, body.wave-mode #resetBtn { display:none !important; }
+              body.wave-1p .wave-hide-hud { display:none !important; }
+              #waveHud { text-align:center; margin-top:4px; }
+              #waveHud .wh-title { font-family:'Courier Prime',monospace; font-weight:900; font-size:clamp(18px,2.6vw,30px); line-height:1.15; background:#1e1b18; color:#fde68a; border:2px solid #000; border-radius:8px; padding:0 12px; box-shadow:0 3px 0 #000; white-space:nowrap; }
+              #waveHud .wh-sub { margin-top:3px; font:800 clamp(10px,1.2vw,14px)/1.2 Inter,sans-serif; color:#1e1b18; background:#f5ebd6; border:2px solid #000; border-radius:7px; padding:1px 8px; white-space:nowrap; }
+              #waveBanner { position:fixed; left:50%; top:24%; transform:translate(-50%,-50%); z-index:45; pointer-events:none; text-align:center; opacity:0; }
+              #waveBanner.show { animation:wvBan 2.1s ease-out forwards; }
+              #waveBanner .wb-main { font-family:'Courier Prime',monospace; font-weight:900; font-size:clamp(40px,9vw,120px); color:#fff; -webkit-text-stroke:3px #1e1b18; paint-order:stroke fill; text-shadow:0 6px 0 #1e1b18, 0 0 34px rgba(250,204,21,.8); letter-spacing:3px; }
+              #waveBanner .wb-sub { margin-top:6px; font:900 clamp(13px,2vw,24px)/1.2 'Courier Prime',monospace; color:#fde68a; background:rgba(15,12,8,.82); border:2px solid #fde68a; border-radius:10px; display:inline-block; padding:4px 16px; }
+              @keyframes wvBan { 0% { opacity:0; transform:translate(-50%,-50%) scale(.4) rotate(-4deg); } 14% { opacity:1; transform:translate(-50%,-50%) scale(1.12) rotate(1deg); } 24% { transform:translate(-50%,-50%) scale(1); } 78% { opacity:1; } 100% { opacity:0; transform:translate(-50%,-62%) scale(1.04); } }
+              #waveEnd { position:fixed; inset:0; z-index:90; display:none; align-items:center; justify-content:center; flex-direction:column; gap:16px; text-align:center; overflow:hidden; }
+              #waveEnd.show { display:flex; }
+              #waveEnd.over { background:radial-gradient(ellipse at 50% 40%, rgba(60,10,10,.78), rgba(5,3,3,.94)); animation:wvFade .8s ease-out; }
+              #waveEnd.win { background:radial-gradient(ellipse at 50% 38%, rgba(255,236,150,.32), rgba(25,14,40,.93) 70%); animation:wvFade .9s ease-out; }
+              @keyframes wvFade { from { opacity:0; } to { opacity:1; } }
+              #waveEnd .we-title { position:relative; z-index:2; font-family:'Courier Prime',monospace; font-weight:900; font-size:clamp(46px,12vw,170px); line-height:1; letter-spacing:4px; }
+              #waveEnd.over .we-title { color:#ef4444; text-shadow:0 0 28px rgba(239,68,68,.8), 0 7px 0 #450a0a; animation:wvDrop .9s cubic-bezier(.2,1.5,.4,1); }
+              #waveEnd.win .we-title { background:linear-gradient(180deg,#fffbe0 0%,#fde047 38%,#f59e0b 62%,#fff3b0 100%); -webkit-background-clip:text; background-clip:text; color:transparent; filter:drop-shadow(0 0 22px rgba(253,224,71,.95)) drop-shadow(0 6px 0 #7c2d12); animation:wvVic 1.2s cubic-bezier(.2,1.4,.4,1), wvGlow 1.6s ease-in-out 1.2s infinite alternate; }
+              @keyframes wvDrop { from { opacity:0; transform:translateY(-90px) scale(1.5); } to { opacity:1; transform:none; } }
+              @keyframes wvVic { 0% { opacity:0; transform:scale(.2) rotate(-8deg); } 60% { opacity:1; transform:scale(1.18) rotate(2deg); } 100% { transform:scale(1); } }
+              @keyframes wvGlow { from { filter:drop-shadow(0 0 14px rgba(253,224,71,.8)) drop-shadow(0 6px 0 #7c2d12); } to { filter:drop-shadow(0 0 40px rgba(255,247,170,1)) drop-shadow(0 6px 0 #7c2d12); } }
+              #waveEnd .we-sub { position:relative; z-index:2; font:900 clamp(14px,2.2vw,28px)/1.3 'Courier Prime',monospace; color:#fef3c7; text-shadow:0 2px 0 #000; }
+              #waveEnd .we-btns { position:relative; z-index:2; display:flex; gap:18px; flex-wrap:wrap; justify-content:center; margin-top:8px; }
+              #waveEnd .we-btns button { width:auto !important; padding:12px 26px; font-size:clamp(15px,1.8vw,22px); }
+              #waveEnd .we-rays { position:absolute; left:50%; top:38%; width:190vmax; height:190vmax; margin:-95vmax 0 0 -95vmax; z-index:1; pointer-events:none; opacity:.55;
+                background:repeating-conic-gradient(from 0deg, rgba(255,230,120,.5) 0deg 7deg, rgba(255,230,120,0) 7deg 20deg); animation:wvSpin 26s linear infinite; -webkit-mask-image:radial-gradient(circle, #000 0%, transparent 60%); mask-image:radial-gradient(circle, #000 0%, transparent 60%); }
+              @keyframes wvSpin { to { transform:rotate(360deg); } }
+              #waveEnd .we-spark { position:absolute; bottom:-20px; z-index:1; width:10px; height:10px; border-radius:50%; background:#fde047; box-shadow:0 0 12px 4px rgba(253,224,71,.9); animation:wvUp linear infinite; pointer-events:none; }
+              @keyframes wvUp { 0% { transform:translateY(0) scale(.6); opacity:0; } 12% { opacity:1; } 100% { transform:translateY(-112vh) scale(1.3); opacity:0; } }
+              #waveEnd .we-crown { position:relative; z-index:2; font-size:clamp(46px,9vw,110px); animation:wvBob 1.4s ease-in-out infinite alternate; filter:drop-shadow(0 0 22px rgba(253,224,71,.9)); }
+              @keyframes wvBob { from { transform:translateY(0) rotate(-4deg); } to { transform:translateY(-14px) rotate(4deg); } }
+              /* Trang chọn chế độ Wave */
+              #waveSelectScreen { z-index:65; overflow:hidden; }
+              #waveSelectScreen .wv-row { position:relative; z-index:3; display:flex; flex-direction:row; flex-wrap:nowrap; gap:clamp(18px,4vw,56px); justify-content:center; align-items:stretch; width:min(940px,94vw); }
+              #waveSelectScreen .wv-card { flex:1 1 0; min-width:0; aspect-ratio:1.18/1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; cursor:pointer; user-select:none;
+                border:4px solid #1e1b18; border-radius:30px; background:linear-gradient(180deg,#fdf6e3 0%,#e6d3a8 100%); box-shadow:0 8px 0 #1e1b18, 0 14px 26px rgba(0,0,0,.35); transition:transform .12s, box-shadow .12s, filter .12s; }
+              #waveSelectScreen .wv-card:hover { transform:translateY(-5px); filter:brightness(1.06); box-shadow:0 13px 0 #1e1b18, 0 20px 30px rgba(0,0,0,.35); }
+              #waveSelectScreen .wv-card:active { transform:translateY(3px); box-shadow:0 4px 0 #1e1b18; }
+              #waveSelectScreen .wv-ico { font-size:clamp(46px,8vw,96px); line-height:1; }
+              #waveSelectScreen .wv-txt { font-family:'Courier Prime',monospace; font-weight:900; font-size:clamp(20px,3.6vw,44px); color:#1e1b18; text-transform:uppercase; letter-spacing:1px; }
+              #waveSelectScreen .wv-desc { font:800 clamp(10px,1.3vw,15px)/1.3 Inter,sans-serif; color:#57432a; }
+              #waveSelectScreen .wv-deco { position:absolute; z-index:1; pointer-events:none; filter:drop-shadow(0 5px 0 rgba(30,27,24,.25)); }
+              #waveSelectScreen #waveSelBack { position:relative; z-index:3; width:min(300px,72vw) !important; margin-top:8px; }
+              body.mobile-mode #waveSelectScreen .wv-card.two { display:none; }
+              .menu-actions #waveBtn { grid-column:1; grid-row:1; justify-self:end; width:82px; height:82px; padding:4px; font-size:12px; line-height:1.15; }
+              body.mobile-mode .menu-actions #waveBtn { width:64px; height:64px; font-size:10px; }
+              /* Nút Bắt đầu cạnh nút Quay lại (ngăn thứ hai của màn chọn nhân vật 1 người) - chỉ khi vào từ Wave */
+              #waveCharRow { display:contents; }
+              #waveCharStartBtn { display:none; }
+              body.wave-pick #waveCharRow { display:flex; gap:14px; justify-content:center; align-items:center; width:min(620px,96%); margin-top:10px; flex:0 0 auto; }
+              body.wave-pick #waveCharRow #charBackBtn { flex:1 1 0; width:auto !important; margin-top:0 !important; align-self:auto !important; }
+              body.wave-pick #waveCharStartBtn { display:block; flex:1 1 0; width:auto !important; }
+              #waveCharStartBtn:disabled { opacity:.4; cursor:not-allowed; filter:grayscale(1); }
+            `;
+            document.head.appendChild(wvStyle);
+
+            // HUD: thay đồng hồ bằng bộ đếm Wave (chỉ phần hiển thị; bộ đếm nội bộ matchTime / clock vẫn chạy bình thường)
+            const wvClock = $('matchClock'), wvHud = document.createElement('div');
+            wvHud.id = 'waveHud'; wvHud.style.display = 'none';
+            wvClock.parentNode.insertBefore(wvHud, wvClock);
+            const wvBot = $('botHpBar') && $('botHpBar').closest('.paper-panel'); if (wvBot) wvBot.classList.add('wave-hide-hud');
+            function waveHudRender() {
+                const left = WV.monsters.filter(m => !m._wDying).length;
+                const t = `<div class="wh-title">WAVE ${Math.max(1, WV.w)}/${WAVE_MAX}</div><div class="wh-sub">Quái còn lại: ${left}/${WV.total}</div>`;
+                if (wvHud._t !== t) { wvHud.innerHTML = t; wvHud._t = t; }
+            }
+            const wvBan = document.createElement('div'); wvBan.id = 'waveBanner'; document.body.appendChild(wvBan);
+            function waveBanner(main, sub) {
+                wvBan.innerHTML = `<div class="wb-main">${main}</div>` + (sub ? `<div class="wb-sub">${sub}</div>` : '');
+                wvBan.classList.remove('show'); void wvBan.offsetWidth; wvBan.classList.add('show');
+            }
+            const wvEnd = document.createElement('div'); wvEnd.id = 'waveEnd'; document.body.appendChild(wvEnd);
+            function waveEnd(kind) {
+                WV.over = true; WV.phase = kind; const win = kind === 'victory';
+                const sparks = win ? Array.from({ length: 26 }, () => `<span class="we-spark" style="left:${Math.random() * 100}%;animation-duration:${3 + Math.random() * 4}s;animation-delay:${Math.random() * 4}s;width:${5 + Math.random() * 9}px;height:${5 + Math.random() * 9}px"></span>`).join('') : '';
+                wvEnd.className = 'show ' + (win ? 'win' : 'over');
+                wvEnd.innerHTML = (win ? `<div class="we-rays"></div>${sparks}<div class="we-crown">🏆</div>` : '') +
+                    `<div class="we-title">${win ? 'VICTORY' : 'GAME OVER'}</div>` +
+                    `<div class="we-sub">${win ? 'Bạn đã vượt qua cả 50 WAVE!' : `Bạn gục ngã ở WAVE ${WV.w}/${WAVE_MAX}`}</div>` +
+                    `<div class="we-btns"><button class="paper-btn menu-btn" id="weAgain">↻ Chơi lại</button><button class="paper-btn menu-btn" id="weMenu">⌂ Về menu chính</button></div>`;
+                $('weAgain').onclick = () => { const cfg = WV.cfg; waveCleanup(); launchWave(cfg); };
+                $('weMenu').onclick = () => { waveCleanup(); $('menuBtn').click(); };
+            }
+
+            // ---------- vòng đời trận Wave ----------
+            function waveStartRound(w) {
+                WV.w = w; WV.phase = 'intro'; WV.timer = 105; WV.total = waveCount(w); WV.kills = 0; WV.monsters.length = 0;
+                waveBanner(`WAVE ${w}`, `${waveCount(w)} quái đang kéo đến`);
+            }
+            function waveTick() {
+                if (!WV.on || WV.over) return;
+                WV.frame++;
+                playersTick();
+                if (!aliveWP().length) {                                         // cả hai (hoặc người duy nhất) bị loại
+                    if (WV.phase !== 'gameover') { WV.phase = 'gameover'; WV.timer = 100; }
+                    else if (--WV.timer <= 0) waveEnd('gameover');
+                    waveHudRender(); return;
+                }
+                if (WV.phase === 'intro') { if (--WV.timer <= 0) { spawnWave(WV.w); WV.phase = 'fight'; } }
+                else if (WV.phase === 'fight') {
+                    monstersTick();
+                    if (WV.monsters.every(m => m._wDying)) {
+                        WV.phase = 'clear'; WV.timer = 120;
+                        waveBanner(WV.w >= WAVE_MAX ? 'TIÊU DIỆT HẾT!' : `WAVE ${WV.w} HOÀN THÀNH!`, WV.w >= WAVE_MAX ? '' : 'Chuẩn bị wave tiếp theo…');
+                        camera.triggerShake(8);
+                    }
+                } else if (WV.phase === 'clear') {
+                    monstersTick();
+                    if (--WV.timer <= 0) { if (WV.w >= WAVE_MAX) waveEnd('victory'); else waveStartRound(WV.w + 1); }
+                }
+                waveHudRender();
+            }
+            const _upProj11 = updateProjectiles;
+            updateProjectiles = function () { _upProj11.apply(this, arguments); waveTick(); };
+
+            function waveInit(n) {
+                WV.on = true; WV.n = n; WV.over = false; WV.frame = 0; WV.monsters.length = 0; WV.total = 0;
+                document.body.classList.remove('wave-pick'); document.body.classList.add('wave-mode', n === 1 ? 'wave-1p' : 'wave-2p');
+                WV.dummy = WV.dummy || (() => { const d = new Stickman({ name: 'dummy', x: -90000, facing: 1, isBot: false }); initExtra(d); d._waveOff = true; d.maxHp = d.hp = 1e12; return d; })();
+                bot.botMode = 1;                                                 // tắt hệ thống round / đồng hồ 3:00 của chế độ đấu thường
+                WV.savedBotX = bot.x;
+                if (n === 1) { bot._waveOff = true; bot.x = -50000; } else bot._waveOff = false;
+                wavePlayers().forEach(p => { p._wLives = 3; p._wDead = null; p._wInvul = 0; p.hp = p.maxHp; });
+                wvHud.style.display = ''; wvHud._t = null; waveHudRender(); updateHealthUI();
+                const names = twoPlayer ? ['Player 1 · ' + player.charId, 'Player 2 · ' + bot.charId] : null;
+                if (names) { playerNameLabel.textContent = names[0]; botNameLabel.textContent = names[1]; }
+                waveStartRound(1);
+            }
+            function waveCleanup() {
+                if (!WV.on && !WV.pending) { wvEnd.className = ''; return; }
+                WV.on = false; WV.phase = 'idle'; WV.pending = null; WV.picked = false; WV.monsters.length = 0; WV.over = false;
+                document.body.classList.remove('wave-mode', 'wave-1p', 'wave-2p', 'wave-pick');
+                wvHud.style.display = 'none'; wvEnd.className = ''; wvEnd.innerHTML = ''; wvBan.classList.remove('show');
+                if (bot._waveOff) { bot._waveOff = false; bot.x = WV.savedBotX; }
+                [player, bot].forEach(p => { p._wDead = null; p._wInvul = 0; p._wLives = 0; });
+                try { clearSpecials(); } catch (e) { }
+                bot.hp = bot.maxHp; updateHealthUI();
+            }
+            const _start2P11 = start2P;
+            function launchWave(cfg) {
+                WV.cfg = cfg;
+                if (cfg.n === 1) {
+                    selectedCharacter = cfg.p1;
+                    $('startGameBtn').click();                                   // đúng luồng "Bắt đầu game" 1 người có sẵn
+                    waveInit(1);
+                } else {
+                    _start2P11(cfg.p1, cfg.p2);                                  // đúng luồng 2 người chơi có sẵn
+                    waveInit(2);
+                }
+                $('waveSelectScreen').classList.add('is-hidden');
+            }
+            start2P = function (p1, p2) {
+                if (WV.pending === '2p') { const cfg = { n: 2, p1, p2 }; WV.pending = null; launchWave(cfg); return; }
+                return _start2P11.apply(this, arguments);
+            };
+            $('menuBtn').addEventListener('click', waveCleanup);
+            window.addEventListener('keydown', (e) => { if (WV.on && (e.code === 'KeyM' || e.code === 'KeyR')) e.stopImmediatePropagation(); }, true);
+
+            // ---------- menu: thanh Wave + trang chọn 1/2 người ----------
+            const wvBtn = document.createElement('button');
+            wvBtn.id = 'waveBtn'; wvBtn.className = 'paper-btn menu-btn'; wvBtn.innerHTML = '🌊 Wave';
+            $('startGameBtn').parentElement.insertBefore(wvBtn, $('startGameBtn'));
+
+            const wvSel = document.createElement('div');
+            wvSel.id = 'waveSelectScreen'; wvSel.className = 'menu-screen is-hidden';
+            wvSel.innerHTML = `
+              <div class="menu-title" style="font-size:clamp(34px,7vw,92px);position:relative;z-index:3">Wave · Sinh tồn</div>
+              <div class="wv-row">
+                <div class="wv-card one" id="waveOne" role="button" tabindex="0"><div class="wv-ico">👤</div><div class="wv-txt">1 người chơi</div><div class="wv-desc">3 mạng · sống sót 50 wave</div></div>
+                <div class="wv-card two" id="waveTwo" role="button" tabindex="0"><div class="wv-ico">👥</div><div class="wv-txt">2 người chơi</div><div class="wv-desc">Mỗi người 3 mạng · không đánh nhau</div></div>
+              </div>
+              <button id="waveSelBack" class="paper-btn menu-btn">← Quay lại</button>`;
+            document.body.appendChild(wvSel);
+            (function decorate() {                                               // người que trang trí (dùng lại hình xem trước nhân vật), không che ô chọn và không nhận chuột
+                const pos = [['left:2%;bottom:2%;transform:rotate(-6deg) scale(.9)'], ['left:17%;bottom:-2%;transform:rotate(5deg) scale(.75)'], ['right:2%;bottom:2%;transform:scaleX(-1) rotate(-6deg) scale(.9)'],
+                             ['right:17%;bottom:-2%;transform:rotate(-4deg) scale(.75)'], ['left:3%;top:6%;transform:rotate(8deg) scale(.7)'], ['right:3%;top:6%;transform:scaleX(-1) rotate(8deg) scale(.7)']];
+                Object.values(CHARACTERS).slice(0, pos.length).forEach((ch, i) => {
+                    const d = document.createElement('div'); d.className = 'wv-deco'; d.style.cssText = pos[i][0] + ';opacity:.92'; d.innerHTML = ch.preview || ''; wvSel.appendChild(d);
+                });
+            })();
+            wvBtn.addEventListener('click', () => { WV.pending = null; menuScreen.classList.add('is-hidden'); wvSel.classList.remove('is-hidden'); });
+            $('waveSelBack').addEventListener('click', () => { wvSel.classList.add('is-hidden'); menuScreen.classList.remove('is-hidden'); });
+
+            // 1 người: mở lại ĐÚNG màn chọn nhân vật 1 người; thêm nút Bắt đầu cạnh Quay lại (chỉ bật sau khi chọn nhân vật)
+            const wvStart = document.createElement('button');
+            wvStart.id = 'waveCharStartBtn'; wvStart.className = 'paper-btn menu-btn'; wvStart.textContent = '▶ Bắt đầu'; wvStart.disabled = true;
+            (function () {
+                const back = $('charBackBtn'), row = document.createElement('div'); row.id = 'waveCharRow';
+                back.parentNode.insertBefore(row, back); row.appendChild(back); row.appendChild(wvStart);
+            })();
+            $('waveOne').addEventListener('click', () => {
+                WV.pending = '1p'; WV.picked = false; wvStart.disabled = true;
+                document.body.classList.add('wave-pick');
+                $('charactersBtn').click();
+            });
+            $('characterGrid').addEventListener('click', (e) => {
+                if (WV.pending === '1p' && e.target.closest('.char-card') && CHARACTERS[selectedCharacter]) { WV.picked = true; wvStart.disabled = false; }
+            });
+            $('charBackBtn').addEventListener('click', () => { document.body.classList.remove('wave-pick'); if (WV.pending === '1p') WV.pending = null; });
+            wvStart.addEventListener('click', () => {
+                if (WV.pending !== '1p' || !WV.picked || !CHARACTERS[selectedCharacter]) return;
+                const id = selectedCharacter; $('charBackBtn').click();          // đóng màn chọn bằng đúng nút Quay lại cũ (dừng animation xem trước)
+                launchWave({ n: 1, p1: id });
+            });
+            // 2 người: mở lại ĐÚNG giao diện 2 người chơi (3 khu vực, Sẵn sàng từng người, nút Bắt đầu chỉ bật khi cả hai sẵn sàng)
+            $('waveTwo').addEventListener('click', () => { WV.pending = '2p'; $('twoPlayerBtn').click(); });
+            $('tp42BackBtn').addEventListener('click', () => {
+                if (WV.pending === '2p' && $('twoPlayerScreen').classList.contains('is-hidden')) { WV.pending = null; menuScreen.classList.add('is-hidden'); }
+            });
+
+            console.info('[UPD11] Wave mode loaded.');
+            // =====================================================================
+            // [UPD12 APPEND-ONLY PATCH] CHẾ ĐỘ WAVE: camera 0.5x · quái xuất hiện nhiều tầng · quái không Smash · kỹ năng đánh nhiều quái
+            //  - Toàn bộ khối này CHỈ THÊM (bọc lại hàm cũ), mọi nhánh đều kiểm tra WV.on => ngoài chế độ Wave game chạy y như cũ.
+            // =====================================================================
+
+            // ---------- 1. CAMERA: luôn 0.5x trong Wave (giữ nguyên camera.update cũ, chỉ ghi đè zoom/vị trí khi WV.on) ----------
+            const WAVE_ZOOM = 0.5;
+            const _camUpd12 = camera.update;
+            camera.update = function (p1, p2) {
+                _camUpd12.call(this, p1, p2);                                   // logic cũ (rung màn hình, nhãn zoom...) vẫn chạy
+                if (!WV.on) { this._wvCam = false; return; }
+                const Z = WAVE_ZOOM, half = width / (2 * Z), a = aliveWP(), ps = a.length ? a : [player];
+                let tx = ps.reduce((s, p) => s + p.x, 0) / ps.length;
+                const minX = leftWall - 260 + half, maxX = rightWall + 260 - half;
+                tx = (minX > maxX) ? (leftWall + rightWall) / 2 : clamp(tx, minX, maxX);
+                const ty = groundY - 0.30 * height / Z;                         // mặt đất ở phần dưới màn hình, thấy đủ cả 3 bệ phía trên
+                if (!this._wvCam) { this._wvCam = true; this.x = tx; this.y = ty; }   // vào Wave / chơi lại: về 0.5x và đúng vị trí ngay
+                else { this.x += (tx - this.x) * 0.12; this.y += (ty - this.y) * 0.1; }
+                this.zoom = Z;                                                  // wheel / chuột giữa / nút 🔍 không đổi được zoom trong Wave
+                const zt = 'Camera: ' + Z.toFixed(2) + 'x';
+                if (zoomBadge.textContent !== zt) zoomBadge.textContent = zt;
+            };
+
+            // ---------- 2. VỊ TRÍ QUÁI: rải đều ~1/6 bề rộng map, ngẫu nhiên giữa nền + 3 bệ ----------
+            function spawnSpots12(n) {
+                const lo = leftWall + 110, hi = rightWall - 110, gap = WORLD_S() / 6;
+                const surf = [{ x0: lo, x1: hi, y: groundY }].concat(platformsCached().map(p => ({ x0: Math.max(lo, p.x0 + 50), x1: Math.min(hi, p.x1 - 50), y: p.top })))
+                    .filter(s => s.x1 > s.x0);                                  // chỉ những mặt sàn thật sự đứng được
+                const ps = aliveWP(), out = [];
+                for (let i = 0; i < n; i++) {
+                    const okC = []; let best = null, bs = -1e9;
+                    for (let k = 0; k < 70; k++) {
+                        const sf = surf[Math.floor(Math.random() * surf.length)];   // chọn tầng ngẫu nhiên (không dồn tầng 1)
+                        const c = { x: sf.x0 + Math.random() * (sf.x1 - sf.x0), y: sf.y };
+                        let d = 1e9;
+                        for (const o of out) d = Math.min(d, Math.hypot(o.x - c.x, o.y - c.y));   // không trùng / không chồng quái khác
+                        for (const p of ps) { const dp = Math.hypot(p.x - c.x, p.y - c.y); if (dp < 320) d = Math.min(d, dp - 1000); }   // không đè lên người chơi
+                        if (d >= gap) okC.push(c);
+                        if (d > bs) { bs = d; best = c; }
+                    }
+                    out.push(okC.length ? okC[Math.floor(Math.random() * okC.length)] : best);   // đủ chỗ: ngẫu nhiên trong các điểm cách >= 1/6 map; hết chỗ: điểm xa nhất
+                }
+                return out;
+            }
+            spawnWave = function (w) {                                          // giữ nguyên số quái, loại quái, chỉ số; chỉ đổi cách chọn vị trí
+                const n = waveCount(w), ids = waveCharIds(), pts = spawnSpots12(n);
+                WV.monsters.length = 0; WV.kills = 0; WV.total = n;
+                for (let i = 0; i < n; i++) {
+                    const m = makeMonster(ids[Math.floor(Math.random() * ids.length)], pts[i].x, w);
+                    m.y = pts[i].y; m.vx = 0; m.vy = 0; m.grounded = true;       // đứng đúng mặt sàn (nền hoặc bệ)
+                    m._tgt = null; WV.monsters.push(m);
+                    ripples.push({ x: m.x, y: m.y - 4, r: 8, max: 70 * m._sz, life: 20, maxLife: 20, col: '#dc2626' });
+                    spawnDust(m.x, m.y, 8, 0);
+                }
+                camera.triggerShake(6);
+            };
+
+            // ---------- 3. QUÁI KHÔNG BAO GIỜ SMASH (đòn đánh thường bước 3); đòn 1-2 + Stun vẫn như cũ ----------
+            const _ta12 = SP.triggerAttack;
+            SP.triggerAttack = function () {
+                if (WV.on && this.isMonster && this.state === 'attack' && this.comboStep >= 2) { this.queuedNextCombo = false; return; }   // không xếp hàng đòn nối sang bước 3
+                return _ta12.apply(this, arguments);
+            };
+            const _sas12 = SP.startAttackStep;
+            SP.startAttackStep = function (step) {                               // chốt chặn cuối: bước 3 (Smash) của quái bị hủy, không animation / hiệu ứng
+                if (WV.on && this.isMonster && step >= 3) { this.queuedNextCombo = false; this.state = 'idle'; this.attackPhase = 'none'; this.comboStep = 0; this.attackTimer = 0; return; }
+                return _sas12.apply(this, arguments);
+            };
+
+            // ---------- 4. KỸ NĂNG GÂY SÁT THƯƠNG CỦA NGƯỜI CHƠI: trúng nhiều quái trong vùng ảnh hưởng ----------
+            // Mỗi lần kỹ năng trúng quái T (takeHit isSkill), các quái khác nằm trong VÙNG của kỹ năng đó nhận đúng cùng damage / knockback / stun.
+            // Mỗi đòn của kỹ năng nhiều đợt vẫn đi qua takeHit riêng như cũ => giữ nguyên cơ chế gốc; không đụng cooldown; kỹ năng không gây sát thương (damage = 0) không bao giờ bị lan.
+            let _fan12 = false;
+            const AREA12 = {                                                     // [ct]: (r = khoảng cách ngang theo hướng quay mặt, dy, dxA = lệch ngang so với người dùng)
+                kame:        (r, dy) => r > -10 && r < WORLD_S() / 3 && dy < 110,            // tia năng lượng
+                ghostbreath: (r, dy) => r > -10 && r < WORLD_S() / 2 && dy < 110,            // hơi thở
+                hactram:     (r, dy) => r > -10 && r < WORLD_S() / 2 && dy < 110,            // vết chém / nứt
+                chop:        (r, dy) => r > -20 && r < WORLD_S() / 4 && dy < 110,            // sóng chém
+                npunch:      (r, dy) => r > -20 && r < 260 && dy < 110,                      // đấm cận chiến
+                cpunch:      (r, dy) => r > -20 && r < 260 && dy < 110,
+                ghostslash:  (r, dy, dxA) => dxA < 260 && dy < 110                           // chém xoay quanh người
+            };
+            const CIRC12 = { rift: 200, meteor: 180, void: 230 };                // vụ nổ / vùng tròn quanh mục tiêu trúng đầu tiên
+            function inArea12(ct, a, T, m, heavy) {
+                const f = a.facing || 1, r = (m.x - a.x) * f, dy = Math.abs(m.y - T.y), dxA = Math.abs(m.x - a.x);
+                if (AREA12[ct]) return !!AREA12[ct](r, dy, dxA);
+                const R = CIRC12[ct] || (heavy ? 230 : 80);                       // projectile nhỏ: chỉ quái nằm sát trong vùng va chạm (không xuyên); nổ lớn: bán kính nổ
+                return Math.hypot(m.x - T.x, (m.y - T.y) * 1.2) < R;
+            }
+            const _th12 = SP.takeHit;
+            SP.takeHit = function (damage, kx, ky, heavy, attacker, isSkill) {
+                const res = _th12.apply(this, arguments);
+                if (!WV.on || _fan12 || !isSkill || !(damage > 0) || !this.isMonster || this._wDying) return res;
+                const a = rootOf(attacker); if (!a || !isWP(a)) return res;       // chỉ chiêu của người chơi
+                const T = this, ct = a.castType, circ = !AREA12[ct];
+                _fan12 = true;
+                try {
+                    for (const m of WV.monsters.slice()) {
+                        if (m === T || m._wDying || m.hp <= 0 || m.state === 'knockdown') continue;
+                        if (!inArea12(ct, a, T, m, heavy)) continue;
+                        m.takeHit(damage, circ ? (m.x >= T.x ? 1 : -1) * Math.abs(kx || 0) : kx, ky, heavy, attacker, isSkill);
+                        spawnFloatingText(m.x, m.y - 135 * (m._sz || 1), '-' + (Math.round(damage * 10) / 10), '#0284c7', 1.0);
+                    }
+                } finally { _fan12 = false; }
+                return res;
+            };
+            const _gh12 = SP.getHeld;                                            // Kamehameha khống chế mọi quái nằm trong tia (cùng thời gian + hệ số sát thương/giây)
+            SP.getHeld = function (owner, ms) {
+                const res = _gh12.apply(this, arguments);
+                if (WV.on && !_fan12 && this.isMonster && owner && isWP(owner) && owner.castType === 'kame' && this.state === 'held') {
+                    const T = this; _fan12 = true;
+                    try {
+                        for (const m of WV.monsters.slice()) {
+                            if (m === T || m._wDying || m.hp <= 0 || m.state === 'held' || m.state === 'knockdown') continue;
+                            if (!inArea12('kame', owner, T, m, true)) continue;
+                            m.getHeld(owner, ms); m.heldDmgMult = (m.heldDmgMult || 1) * 1.1 * 2 / 3;   // đúng công thức Kamehameha gốc
+                            spawnHitSparks(m.x, m.y - 70, '#38bdf8', true);
+                        }
+                    } finally { _fan12 = false; }
+                }
+                return res;
+            };
+
+            console.info('[UPD12] Wave: camera 0.5x, spawn nhiều tầng, quái không Smash, kỹ năng đa mục tiêu loaded.');
+            // =====================================================================
+            // [UPD13 APPEND-ONLY PATCH] CHẾ ĐỘ WAVE (Wave 1-50): QUÁI KHÔNG THỂ GÂY STUN LÊN NGƯỜI CHƠI
+            //  - Chỉ bọc (wrap) hàm cũ; mọi nhánh đều yêu cầu WV.on + nạn nhân là người chơi + kẻ gây là quái => ngoài Wave / người chơi gây Stun lên quái giữ nguyên 100%.
+            //  - Sát thương, lực đẩy, hất tung/ngã (knockdown), tóm giữ, làm chậm, hiệu ứng riêng của từng kỹ năng vẫn chạy như cũ; chỉ phần Stun bị loại ở nguồn.
+            //  Các nguồn Stun của quái được xử lý tận gốc:
+            //   1) takeHit: đòn trúng đặt state 'hitstun' (+ ngắt chiêu/đòn đang tung)  -> không vào hitstun, không bị ngắt hành động
+            //   2) freezeFor(kind 'stun'): Time·I (stun 0,5s) và đòn đánh thường Space (stun 0,1s)  -> không đóng băng người chơi
+            //   3) gStun (Ghost · Ghostly Slash 'gstun' 1s)  -> không khóa người chơi, nhưng pha hất tung + 15% sát thương vẫn diễn ra đúng lịch cũ
+            // =====================================================================
+            const stunImmune13 = (victim, src) => {
+                if (!WV.on || !victim || victim.isMonster || !isWP(victim)) return false;
+                const a = rootOf(src); return !!a && !!a.isMonster;                  // chỉ khi kẻ gây là quái (kể cả phân thân / đạn của quái)
+            };
+            let stunFxMute13 = 0;                                                     // đòn bị miễn Stun thì không hiện chữ "STUN ..." sai sự thật
+            const _sft13 = spawnFloatingText;
+            spawnFloatingText = function (x, y, text) {
+                if (stunFxMute13 && performance.now() - stunFxMute13 < 40 && typeof text === 'string' && /^\s*STUN/i.test(text)) return;
+                return _sft13.apply(this, arguments);
+            };
+
+            // --- 1) Đòn trúng người chơi: giữ sát thương + lực đẩy + hiệu ứng trúng, bỏ hitstun và việc ngắt hành động ---
+            const _th13 = SP.takeHit;
+            SP.takeHit = function (damage, kx, ky, heavy, attacker, isSkill) {
+                if (this.frozen || !stunImmune13(this, attacker)) return _th13.apply(this, arguments);
+                const keep = { state: this.state, stateTimer: this.stateTimer, attackPhase: this.attackPhase, attackTimer: this.attackTimer, comboStep: this.comboStep, queuedNextCombo: this.queuedNextCombo };
+                const wasCast = this.state === 'cast';
+                if (wasCast) this.cancelCast = function () { };                       // bị trúng không còn ngắt chiêu đang niệm (ngắt chiêu = khựng của Stun)
+                let res;
+                try { res = _th13.apply(this, arguments); } finally { if (wasCast) delete this.cancelCast; }
+                if (this.state === 'hitstun') {                                        // đòn thường (không ngã / không chết) => trả lại trạng thái trước đòn
+                    if (keep.state === 'held') this.state = this.grounded ? 'idle' : 'jump';
+                    else { this.state = keep.state; this.stateTimer = keep.stateTimer; this.attackPhase = keep.attackPhase; this.attackTimer = keep.attackTimer; this.comboStep = keep.comboStep; this.queuedNextCombo = keep.queuedNextCombo; }
+                } else if (wasCast && this.state !== 'cast') { this.cancelCast(); }   // ngã / hết máu: hủy chiêu như cũ
+                return res;
+            };
+
+            // --- 2) Stun dạng đóng băng ngắn (Time · I, Space đánh thường) ---
+            const _ff13 = SP.freezeFor;
+            SP.freezeFor = function (frames, kind, owner) {
+                if (kind === 'stun' && stunImmune13(this, owner)) { stunFxMute13 = performance.now(); return; }
+                return _ff13.apply(this, arguments);
+            };
+
+            // --- 3) Ghost · Ghostly Slash: không Stun 1s, nhưng giữ pha 2 (hất tung) + pha 3 (15% sát thương) đúng 60 khung sau như cũ ---
+            const pend13 = [];
+            const _gst13 = gStun;
+            gStun = function (o, frames, owner, kind) {
+                if (!stunImmune13(o, owner)) return _gst13.apply(this, arguments);
+                stunFxMute13 = performance.now();
+                if (!o || o.hp <= 0 || o.frozen || blockedHit(o, owner)) return false;   // cùng điều kiện cũ (né / đỡ => không trúng)
+                if (kind === 'gstun' && frames === SLASH_STUN_FRAMES && owner) pend13.push({ target: o, owner, age: 0, dir0: owner.facing });
+                return false;                                                           // không có Stun
+            };
+            function tickPend13() {
+                for (let i = pend13.length - 1; i >= 0; i--) {
+                    const p = pend13[i], e = p.target, s = p.owner;
+                    if (!WV.on || !e || e.hp <= 0) { pend13.splice(i, 1); continue; }
+                    if (++p.age < SLASH_STUN_FRAMES) continue;
+                    pend13.splice(i, 1);
+                    const dx = e.x - s.x, dir = Math.abs(dx) < 1 ? p.dir0 : (dx > 0 ? 1 : -1);
+                    e.takeHit(SLASH_DMG, dir * knockV6(), -12, true, s, true);          // y hệt pha 2 + 3 cũ
+                    spawnHitSparks(e.x, e.y - 70, '#e5e7eb', true);
+                    spawnFloatingText(e.x, e.y - 175, 'HẤT TUNG!! -' + SLASH_DMG, '#4b5563', 1.35);
+                    blastRings.push({ x: e.x, y: e.y - 70, r: 16, max: 150, life: 16, maxLife: 16 });
+                    hitstopFrames = Math.max(hitstopFrames, 6); camera.triggerShake(16);
+                }
+            }
+            const _up13 = updateProjectiles;
+            updateProjectiles = function () { const r = _up13.apply(this, arguments); tickPend13(); return r; };
+
+            console.info('[UPD13] Wave: quái không thể gây Stun lên người chơi (hitstun / freeze stun / Ghost stun) loaded.');
+
+            // =====================================================================
+            // [UPD14 APPEND-ONLY PATCH] CHẾ ĐỘ WAVE: (1) chỉ ~50% quái được dùng kỹ năng (Wave 6-50) · (2) quái thỉnh thoảng đi lang thang ngẫu nhiên
+            //  - Chỉ BỌC (wrap) spawnWave / SP.triggerSkill / monsterAI cũ; mọi nhánh đều kiểm tra WV.on => ngoài Wave game chạy y như cũ.
+            //  - Không đổi số quái, chỉ số, damage, cooldown, tốc độ, Smash/Stun, mạng, hồi sinh, Game Over/Victory.
+            // =====================================================================
+            const rint14 = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+
+            // ---------- 1. PHÂN QUYỀN KỸ NĂNG: random 1 lần lúc spawn, lưu cố định trên từng quái trong suốt wave ----------
+            //  Wave 1-5: không ai có kỹ năng (như cũ) · Wave 6-50: ~50% quái (floor(n/2) hoặc ceil(n/2)) có m._skillOK = true.
+            const _spawnWave14 = spawnWave;
+            spawnWave = function (w) {
+                const res = _spawnWave14.apply(this, arguments);
+                const ms = WV.monsters, n = ms.length;
+                ms.forEach(m => { m._skillOK = false; m._skillWave = w; });
+                if (w >= 6 && n > 0) {
+                    const k = Math.floor(n / 2) + ((n % 2) && Math.random() < 0.5 ? 1 : 0);
+                    const idx = ms.map((_, i) => i);
+                    for (let i = idx.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = idx[i]; idx[i] = idx[j]; idx[j] = t; }
+                    idx.slice(0, k).forEach(i => { ms[i]._skillOK = true; });
+                }
+                ms.forEach(m => initWander14(m));
+                return res;
+            };
+            // Chốt chặn cuối: quái không được phân quyền => không kích hoạt U/I/O dưới bất kỳ hình thức nào.
+            // Quái được phân quyền: giữ đúng luật cũ (Wave 6-10: chỉ U · Wave 11-50: U và I · không bao giờ O).
+            const _trigSkill14 = SP.triggerSkill;
+            SP.triggerSkill = function (id) {
+                if (WV.on && this.isMonster) {
+                    const w = WV.w;
+                    const ok = this._skillOK === true && ((id === 'KeyU' && w >= 6) || (id === 'KeyI' && w >= 11));
+                    if (!ok) return;
+                }
+                return _trigSkill14.apply(this, arguments);
+            };
+
+            // ---------- 2. DI CHUYỂN NGẪU NHIÊN CÓ CHỦ ĐÍCH ----------
+            const WD14 = { GAP_MIN: 210, GAP_MAX: 560, DUR_MIN: 70, DUR_MAX: 190 };   // khung hình: nghỉ 3,5-9s giữa các lần · mỗi lần đi 1,2-3,2s
+            function initWander14(m) {
+                m._wd = { on: false, next: WV.frame + rint14(150, 450), until: 0, gx: 0, climb: null, jumped: 0, gep: 0, lastX: m.x, chk: 0, hp: m.hp };
+                return m._wd;
+            }
+            function pickGoal14(m) {
+                const Lx = leftWall + 80, Rx = rightWall - 80, ps = platformsCached();
+                const cur = ps.find(p => Math.abs(p.top - m.y) < 3 && m.x >= p.x0 - 4 && m.x <= p.x1 + 4) || null;
+                const lo = cur ? cur.x0 + 40 : Lx, hi = cur ? cur.x1 - 40 : Rx, roll = Math.random();
+                if (cur && roll < 0.30) {                                           // xuống tầng thấp hơn: bước ra khỏi mép bệ
+                    let dir = (m.x - cur.x0 < cur.x1 - m.x) ? -1 : 1; if (Math.random() < 0.3) dir = -dir;
+                    return { gx: clamp((dir < 0 ? cur.x0 : cur.x1) + dir * rint14(70, 150), Lx, Rx), climb: null };
+                }
+                if (roll >= 0.30 && roll < 0.45) {                                  // lên tầng kế trên (nhảy + Geppo) nếu có bệ phù hợp
+                    const c = ps.filter(p => { const up = m.y - p.top, gap = m.x < p.x0 ? p.x0 - m.x : (m.x > p.x1 ? m.x - p.x1 : 0); return up > 150 && up < 260 && gap <= 160; });
+                    if (c.length) { const p = c[Math.floor(Math.random() * c.length)]; return { gx: clamp(m.x, p.x0 + 60, p.x1 - 60), climb: p }; }
+                }
+                let dir = Math.random() < 0.5 ? -1 : 1, avail = dir > 0 ? hi - m.x : m.x - lo;   // cùng tầng: chạy sang trái / phải
+                if (avail < 140) { dir = -dir; avail = dir > 0 ? hi - m.x : m.x - lo; }
+                const gx = avail >= 140 ? m.x + dir * rint14(140, Math.min(520, avail)) : lo + Math.random() * Math.max(1, hi - lo);
+                return { gx: clamp(gx, lo, hi), climb: null };
+            }
+            // trả về true nếu quái đang đi lang thang ở khung này (đã tự đặt phím A/D); false => để AI cũ xử lý (đuổi / đánh / kỹ năng)
+            function wander14(m, tgt) {
+                const wd = m._wd || initWander14(m), f = WV.frame;
+                const hurt = m.hp < wd.hp - 1e-6; wd.hp = m.hp;
+                const stop = (cool) => { wd.on = false; wd.climb = null; wd.next = f + cool; return false; };
+                if (m._sp > 0 || !tgt || tgt === WV.dummy || m.frozen) { wd.on = false; return false; }
+                const st = m.state, dx = tgt.x - m.x, dist = Math.abs(dx), dy = Math.abs(tgt.y - m.y);
+                const closeR = clamp((REACH_BY_CHAR[m.charId] || 84) + 130, 230, 520);
+                const near = dist < closeR && dy < 230;                              // người chơi quá gần => quay lại chiến đấu
+                const busy = !(st === 'idle' || st === 'run' || st === 'jump' || st === 'crouch_prep');
+                if (wd.on) {
+                    if (hurt) return stop(rint14(150, 320));                         // bị đánh => quay lại đuổi / tự vệ
+                    if (near || busy) return stop(rint14(90, 240));
+                    if (f >= wd.until) return stop(rint14(WD14.GAP_MIN, WD14.GAP_MAX));
+                } else {
+                    if (hurt) wd.next = Math.max(wd.next, f + rint14(150, 320));
+                    if (f < wd.next || near || busy || st !== 'idle' && st !== 'run' || !m.grounded || m._rest > 0) return false;
+                    if (Math.random() < 0.3) { wd.next = f + rint14(100, 250); return false; }
+                    const g = pickGoal14(m);
+                    wd.on = true; wd.until = f + rint14(WD14.DUR_MIN, WD14.DUR_MAX); wd.gx = g.gx; wd.climb = g.climb; wd.jumped = 0; wd.gep = 0; wd.lastX = m.x; wd.chk = f;
+                }
+                const vk = m._vk; vk.KeyA = false; vk.KeyD = false;
+                const gdx = wd.gx - m.x;
+                if (wd.climb) {                                                      // leo bệ: nhảy khi đủ gần, Geppo ở đỉnh nhảy, giữ hướng về phía bệ
+                    const P = wd.climb;
+                    if (m.grounded && st !== 'crouch_prep') {
+                        if (wd.jumped && Math.abs(m.y - P.top) < 3) { wd.climb = null; wd.gx = clamp(m.x + (Math.random() < 0.5 ? -1 : 1) * rint14(60, 160), P.x0 + 40, P.x1 - 40); }
+                        else if (wd.jumped && f - wd.jumped > 10) return stop(rint14(WD14.GAP_MIN, WD14.GAP_MAX));   // nhảy hụt => thôi
+                        else if (!wd.jumped && Math.abs(gdx) <= 220) { wd.jumped = f; m.triggerJump(); }
+                    } else if (!m.grounded && wd.jumped && wd.gep < 2 && m.vy > -2 && m.y > P.top - 6) { wd.gep++; m.triggerJump(); }   // Geppo
+                }
+                if (Math.abs(gdx) > 12) vk[gdx > 0 ? 'KeyD' : 'KeyA'] = true;
+                else if (m.grounded && !wd.climb) {                                  // tới nơi
+                    if (wd.until - f > 50 && Math.random() < 0.5) { const g = pickGoal14(m); if (!g.climb) wd.gx = g.gx; else return stop(rint14(WD14.GAP_MIN, WD14.GAP_MAX)); }
+                    else return stop(rint14(WD14.GAP_MIN, WD14.GAP_MAX));
+                }
+                if (f - wd.chk >= 15) {                                              // chống kẹt: bấm chạy mà không nhúc nhích => bỏ lang thang
+                    if (m.grounded && st !== 'crouch_prep' && (vk.KeyA || vk.KeyD) && Math.abs(m.x - wd.lastX) < 3) return stop(rint14(60, 150));
+                    wd.lastX = m.x; wd.chk = f;
+                }
+                return true;
+            }
+            const _monsterAI14 = monsterAI;
+            monsterAI = function (m, tgt) {
+                if (WV.on && wander14(m, tgt)) return m._vk;
+                return _monsterAI14.apply(this, arguments);
+            };
+
+            console.info('[UPD14] Wave: ~50% quái dùng kỹ năng (Wave 6-50) + quái đi lang thang ngẫu nhiên loaded.');
+
             console.info('[UPD5] Ghost character + sword/transform system + Smash knockback loaded.');
         })();
 
+        // =====================================================================
+        // [UPD14.2] SPEED · I "SIÊU TỐC ĐỘ" + SPEED · O "TỐC ĐỘ ÁNH SÁNG"  (APPEND-ONLY PATCH)
+        // ---------------------------------------------------------------------
+        // Không xóa / không sửa code cũ: chỉ BỌC (wrap) hàm cũ và ghi đè hành vi của hai skill:
+        //   • SKILL_IMPL.afterimage  (phím I của Speed)  -> Siêu tốc độ (cũ: Dư ảnh, code Dư ảnh vẫn còn nguyên)
+        //   • CASTS.lightspeed       (phím O của Speed)  -> Tốc độ ánh sáng (cũ: Vận tốc ánh sáng, code cũ vẫn còn nguyên)
+        // Thời gian hồi chiêu của I / O / Dash KHÔNG bị đụng tới (đọc nguyên từ CHAR_SKILLS và hệ thống Dash cũ).
+        // Mọi "% máu" ở đây là ĐIỂM HP CỐ ĐỊNH: HP_PERCENT_BASE = 100 nên 1 điểm = 1 HP (500 HP - 5 = 495 HP).
+        // =====================================================================
+        (function speedSkillsUPD142() {
+            'use strict';
+            const SUP = { MS: 3000, RUN_MULT: 2, DASH_MULT: 2, HIT_PAD: 45, ATK1_DMG: 8, DASH_CD_FRAMES: 150 };
+            const LS = {
+                RANGE: () => WORLD_S() / 4,          // phạm vi khóa mục tiêu: 1/4 chiều dài map
+                IN_MS: 120,                          // lao tới đối thủ
+                PASS_MS: 90,                         // một lượt lướt qua đối thủ (trái->phải hoặc phải->trái)
+                AMP: 125,                            // nửa khoảng lướt mỗi bên đối thủ
+                SLASH_MS: 3000,                      // giai đoạn lướt qua lướt lại: đúng 3 giây
+                TICK_MS: 500, TICKS: 6, TICK_DMG: 2.5,   // 6 x 2,5 = 15 điểm
+                PUNCH_DMG: 5, WINDUP_MS: 110, END_MS: 430,
+                KNOCK: () => WORLD_S() / 4           // hất văng đúng 1/4 map
+            };
+            const PAL = ['#fde047', '#facc15', '#fbbf24', '#f59e0b', '#f97316', '#ef4444', '#dc2626'];
+            const now15 = () => performance.now();
+            const live15 = new Set();                // những fighter đang có trạng thái của patch này
+            const fx15 = [];                         // tia sét
+            const isTwoP = () => (typeof twoPlayer !== 'undefined' && !!twoPlayer);
+
+            function S15(s) { return s._sp15 || (s._sp15 = { sup: null, dash: null, o: null }); }
+            const hidden15 = (s) => { const st = s._sp15; return !!(st && ((st.dash && st.sup) || (st.o && st.o.hidden))); };
+            const stunned15 = (s) => !!(s.frozen && s.frozen.kind === 'sp15');
+            function sfx15(name, a, b) { try { if (window.SFX && typeof window.SFX[name] === 'function') window.SFX[name](a, b); } catch (e) { } }
+
+            // ------------------------------------------------------------------
+            // Hiệu ứng tia sét (vàng / vàng kim / cam / đỏ)
+            // ------------------------------------------------------------------
+            function jag(x0, y0, x1, y1, amp) {
+                const len = Math.hypot(x1 - x0, y1 - y0), seg = Math.max(3, Math.min(12, Math.floor(len / 34) + 3)), pts = [[x0, y0]];
+                for (let i = 1; i < seg; i++) { const t = i / seg; pts.push([x0 + (x1 - x0) * t + rr(-amp * 0.3, amp * 0.3), y0 + (y1 - y0) * t + rr(-amp, amp)]); }
+                pts.push([x1, y1]); return pts;
+            }
+            function bolt15(x0, y0, x1, y1, o) {
+                o = o || {};
+                if (fx15.length > 170) fx15.splice(0, fx15.length - 170);
+                fx15.push({ pts: jag(x0, y0, x1, y1, o.amp == null ? 10 : o.amp), life: o.life || 8, age: 0, w: o.w || 2.4,
+                            col: o.col || PAL[(Math.random() * PAL.length) | 0], core: o.core || '#fffbe6' });
+            }
+            function draw15(c) {
+                if (!fx15.length) return;
+                c.save(); c.lineCap = 'round'; c.lineJoin = 'round';
+                for (let i = fx15.length - 1; i >= 0; i--) {
+                    const f = fx15[i]; f.age++;
+                    if (f.age > f.life) { fx15.splice(i, 1); continue; }
+                    const a = 1 - f.age / f.life;
+                    c.beginPath(); c.moveTo(f.pts[0][0], f.pts[0][1]);
+                    for (let k = 1; k < f.pts.length; k++) c.lineTo(f.pts[k][0], f.pts[k][1]);
+                    c.globalAlpha = a * 0.85; c.strokeStyle = '#7c2d12'; c.lineWidth = f.w + 3.2; c.stroke();     // viền tối cho nổi trên nền giấy sáng
+                    c.globalAlpha = a; c.strokeStyle = f.col; c.lineWidth = f.w + 0.8; c.stroke();
+                    c.globalAlpha = a; c.strokeStyle = f.core; c.lineWidth = Math.max(1, f.w * 0.42); c.stroke();
+                }
+                c.restore();
+            }
+            const _dse15 = drawSkillEffects;
+            drawSkillEffects = function (c) { _dse15.apply(this, arguments); draw15(c); };
+
+            function sweepBolts(s, x0, x1, y, n, spread) {   // tia sét kéo dài dọc đường di chuyển, cực nhanh
+                const dir = (x1 - x0) >= 0 ? 1 : -1;
+                for (let i = 0; i < n; i++) {
+                    const yy = y - rr(6, spread || 125), back = rr(10, 110);
+                    bolt15(x0 - dir * back, yy, x1 + dir * rr(0, 24), yy + rr(-10, 10), { amp: 9, life: (6 + Math.random() * 5) | 0, w: 1.8 + Math.random() * 1.8 });
+                }
+                bolt15(x0 - dir * 60, y - 62, x1 + dir * 10, y - 62, { amp: 5, life: 7, w: 4.6, col: '#fde047' });   // trục chính
+            }
+            function sparks15(x, y, n) {
+                for (let i = 0; i < n; i++) particles.push({ type: 'spark', x: x + rr(-14, 14), y: y - rr(10, 110), vx: rr(-4, 4), vy: rr(-4, 2), length: 10, color: PAL[(Math.random() * PAL.length) | 0], alpha: 1, decay: 0.07 });
+            }
+
+            // ------------------------------------------------------------------
+            // Che thân hình Speed khi đang lướt (chỉ còn tia sét)
+            // ------------------------------------------------------------------
+            const _draw15 = SP.draw;
+            SP.draw = function (c) { if (hidden15(this)) return; return _draw15.apply(this, arguments); };
+
+            // ------------------------------------------------------------------
+            // CHIÊU I · SIÊU TỐC ĐỘ
+            // ------------------------------------------------------------------
+            function activateSuper(s) {
+                const st = S15(s), t = now15();
+                if (st.sup) { st.sup.endAt = t + SUP.MS; return; }           // bấm lại: chỉ làm mới thời gian, KHÔNG nhân tốc độ thêm lần nữa
+                const before = s.speed;
+                s.speed = before * SUP.RUN_MULT;
+                st.sup = { endAt: t + SUP.MS, before, applied: s.speed, hadDash: false, lastDashAt: 0, baseCd: SUP.DASH_CD_FRAMES };
+                live15.add(s);
+                spawnFloatingText(s.x, s.y - 160, 'SIÊU TỐC ĐỘ!', '#f59e0b', 1.3);
+                sparks15(s.x, s.y, 14);
+                for (let i = 0; i < 5; i++) bolt15(s.x + rr(-30, 30), s.y - 4, s.x + rr(-60, 60), s.y - rr(60, 140), { amp: 12, life: 12, w: 3 });
+                camera.triggerShake(6); sfx15('thunder');
+                setPrincipleBadge("9. Fast Timing (Siêu tốc độ - chạy x2, Dash x2 và gây sát thương)", 110);
+            }
+            function endSuper(s) {
+                const st = s._sp15; if (!st || !st.sup) return;
+                const u = st.sup; st.sup = null;
+                if (Math.abs(s.speed - u.applied) < 1e-6) s.speed = u.before;                        // về đúng tốc độ ban đầu
+                else if (Math.abs(s.speed - u.before) > 1e-6) s.speed = s.speed / SUP.RUN_MULT;      // hệ thống khác đã đổi: chỉ gỡ phần nhân của chiêu I
+                if (u.hadDash) {                                                                     // Dash quay lại hồi chiêu cũ (tính từ lượt Dash cuối)
+                    const used = (now15() - u.lastDashAt) / (1000 / 60);
+                    s.dashCooldown = Math.max(s.dashCooldown || 0, Math.max(0, Math.ceil(u.baseCd - used)));
+                }
+                st.dash = null;                                                                      // hết sát thương Dash, hiện lại thân hình
+                if (s.state === 'dash') { /* lượt lướt đang dở cứ kết thúc bình thường */ }
+                spawnFloatingText(s.x, s.y - 150, 'hết siêu tốc', '#a16207', 0.9);
+            }
+
+            SKILL_IMPL.afterimage = { can: freeState, start(s) { activateSuper(s); } };
+            CHAR_SKILLS.speed.KeyI.name = 'Siêu tốc độ'; CHAR_SKILLS.speed.KeyI.short = 'Siêu tốc';       // (cd giữ nguyên)
+            CHAR_SKILLS.speed.KeyO.name = 'Tốc độ ánh sáng'; CHAR_SKILLS.speed.KeyO.short = 'Tốc độ AS';   // (cd giữ nguyên)
+
+            // Dash (L) - nâng cấp TRỰC TIẾP hệ thống Dash cũ, chỉ đổi hành vi khi chiêu I đang hoạt động
+            const _td15 = SP.triggerDash;
+            SP.triggerDash = function (dir) {
+                if (stunned15(this)) return;
+                const st = this._sp15;
+                if (st && st.o) return;                                   // đang tung chiêu O
+                const u = st && st.sup;
+                if (!u) return _td15.apply(this, arguments);
+                if (st.dash) return;                                      // đang trong một lượt lướt: xong lượt mới lướt tiếp (mỗi lượt = 1 lần sát thương)
+                this.dashCooldown = 0;                                    // bỏ hồi chiêu Dash trong 3 giây siêu tốc
+                const px = this.x;
+                _td15.apply(this, arguments);
+                if (this.state === 'dash' && this.stateTimer === 11) {    // Dash vừa thật sự bắt đầu
+                    this.vx *= SUP.DASH_MULT;                             // quãng lướt x2
+                    u.baseCd = this.dashCooldown > 0 ? this.dashCooldown : SUP.DASH_CD_FRAMES;
+                    this.dashCooldown = 0;                                // sẵn sàng lướt tiếp ngay
+                    u.hadDash = true; u.lastDashAt = now15();
+                    st.dash = { px, hit: new Set(), frames: 0 };
+                    live15.add(this);
+                    sparks15(this.x, this.y, 6);
+                }
+            };
+
+            // Sát thương Dash = 1 đòn đánh thường (đòn 1 của combo), KHÔNG stun / khựng / hất văng
+            function dashDamage(s) {
+                if (s.isBot && !s.isClone) return Math.max(1, Math.round(SUP.ATK1_DMG * BOT_NERF));
+                return Math.round(SUP.ATK1_DMG * NORMAL_ATK_MULT * (s.dmgMult || 1) * 10) / 10;
+            }
+            const SNAP = ['state', 'stateTimer', 'attackPhase', 'attackTimer', 'comboStep', 'hasHitCurrentAttack', 'queuedNextCombo', 'vx', 'vy', 'grounded', 'scaleX', 'scaleY'];
+            function dashHit(s, o) {
+                if (!o || o.hp <= 0 || o._wDead || o._waveOff || o._wDying) return;
+                if (o.tryBlockNormal && o.tryBlockNormal(s)) { spawnFloatingText(o.x, o.y - 150, 'ĐỠ!', '#0891b2', 1.0); return; }
+                const dmg = dashDamage(s), hp0 = o.hp;
+                if (o.state === 'cast' || o.state === 'held' || o.frozen) {            // không được làm hủy chiêu / thả khống chế -> trừ máu trực tiếp
+                    if (o.hp - dmg > 0) { o.hp -= dmg; updateHealthUI(); } else o.takeHit(dmg, 0, 0, false, s);
+                } else {
+                    const snap = {}; SNAP.forEach(k => snap[k] = o[k]);
+                    o.takeHit(dmg, 0, 0, false, s);
+                    if (o.hp > 0 && o.state === 'hitstun' && snap.state !== 'hitstun') SNAP.forEach(k => { o[k] = snap[k]; });   // không stun
+                }
+                const dealt = Math.round((hp0 - o.hp) * 10) / 10;
+                spawnHitSparks(o.x, o.y - 80, '#facc15', false);
+                spawnFloatingText(o.x, o.y - 150, '⚡ -' + dealt, '#f59e0b', 1.1);
+                for (let i = 0; i < 4; i++) bolt15(o.x + rr(-50, 50), o.y - rr(10, 120), o.x + rr(-50, 50), o.y - rr(10, 120), { amp: 14, life: 7, w: 2.6 });
+                camera.triggerShake(5);
+            }
+            function stepDash(s, st) {
+                const d = st.dash, x0 = d.px, x1 = s.x; d.px = x1; d.frames++;
+                sweepBolts(s, x0, x1, s.y, 7, 125);
+                if (st.sup) {                                            // chỉ gây sát thương khi I còn hoạt động; kiểm tra theo ĐOẠN đường đi nên không xuyên sót
+                    const lo = Math.min(x0, x1) - SUP.HIT_PAD, hi = Math.max(x0, x1) + SUP.HIT_PAD, o = enemyOf(s);
+                    if (o && !d.hit.has(o) && o.hp > 0 && o.x >= lo && o.x <= hi && Math.abs(o.y - s.y) < 95) { d.hit.add(o); dashHit(s, o); }
+                }
+                if (s.state !== 'dash') { st.dash = null; sparks15(s.x, s.y, 8); }    // hết lượt lướt: tia sét tan, thân hình hiện lại
+            }
+
+            // ------------------------------------------------------------------
+            // CHIÊU O · TỐC ĐỘ ÁNH SÁNG
+            // ------------------------------------------------------------------
+            const mult15 = (s) => (s.skillMult || 1) * ((s.isBot && !s.isMonster && !isTwoP()) ? BOT_SKILL_DMG : 1);
+            function lockFail(s, O, why) {
+                spawnFloatingText(s.x, s.y - 160, 'MISS!' + (why ? ' (' + why + ')' : ''), '#78716c', 1.2);
+                const st = S15(s); st.o = null;
+                if (s.state === 'cast') s.endCast();
+            }
+            function finishO(s) {
+                const st = s._sp15, O = st && st.o; if (!O) return;
+                st.o = null;
+                const opp = O.opp;
+                if (opp && opp.frozen && opp.frozen.kind === 'sp15') opp.releaseFreeze();            // hp<=0 thì releaseFreeze tự đặt knockdown
+                if (s.state === 'cast') s.endCast();
+                if (s.castType === 'lightspeed') s.castType = null;
+                s.vx = 0;
+            }
+            function stunArcs(opp) {
+                for (let i = 0; i < 2; i++) {
+                    const a = Math.random() * 6.283, r = rr(34, 66), cy = opp.y - 62;
+                    bolt15(opp.x + Math.cos(a) * 16, cy + Math.sin(a) * 30, opp.x + Math.cos(a) * r, cy + Math.sin(a) * r * 1.2, { amp: 7, life: 4, w: 1.8, col: i ? '#ef4444' : '#fde047' });
+                }
+            }
+            function slashDamageTick(s, opp, O) {
+                const d = LS.TICK_DMG * mult15(s);
+                opp.hp = Math.max(0, opp.hp - d); updateHealthUI(); O.dealt += d;
+                spawnFloatingText(opp.x + rr(-24, 24), opp.y - 140, '-' + (Math.round(d * 10) / 10), '#f59e0b', 1.05);
+                spawnHitSparks(opp.x + rr(-20, 20), opp.y - 60 + rr(-30, 30), '#fde047', false);
+                camera.triggerShake(5); sfx15('zap', 3, 0.8);
+            }
+
+            CASTS.lightspeed = function (s, opp) {
+                s.castTimer++;
+                const st = S15(s), t = now15();
+                let O = st.o;
+                // ---------- GIAI ĐOẠN 1: KHÓA MỤC TIÊU ----------
+                if (!O) {
+                    O = st.o = { active: true, hidden: false, phase: 'lock', opp, last: t, clock: 0, t3: 0, tick: 0, dealt: 0, pt: 0, hit: false, dir: 1, tx: s.x, sx: s.x, px: s.x, prevU: 0 };
+                    const valid = opp && opp.hp > 0 && !opp._wDead && !opp._waveOff && !opp._wDying && !opp.frozen && opp.state !== 'held';
+                    if (!valid) { lockFail(s, O, ''); return; }
+                    if (Math.hypot(opp.x - s.x, opp.y - s.y) > LS.RANGE()) { lockFail(s, O, 'xa quá 1/4 map'); return; }   // ngoài 1/4 map: MISS
+                    opp.freezeFor(1e9, 'sp15', s);                                    // STUN: giữ nguyên tới khi cú đấm kết thúc xong (do patch tự thả)
+                    if (!opp.frozen || opp.frozen.kind !== 'sp15') { lockFail(s, O, ''); return; }
+                    O.dir = opp.x >= s.x ? 1 : -1; O.sx = s.x; O.px = s.x;
+                    O.tx = clamp(opp.x - O.dir * LS.AMP, leftWall, rightWall);
+                    O.hidden = true; s.facing = O.dir; s.vx = 0; s.vy = 0;
+                    live15.add(s);
+                    spawnFloatingText(s.x, s.y - 160, 'TỐC ĐỘ ÁNH SÁNG!', '#dc2626', 1.4);
+                    camera.triggerShake(10); sfx15('thunder'); sparks15(s.x, s.y, 10);
+                    setPrincipleBadge("9 & 10. Tốc độ ánh sáng (lướt vô hình, chỉ còn tia sét)", 120);
+                    O.phase = 'in';
+                }
+                // ---------- đồng hồ: cộng dồn dt thật (giới hạn 50ms) -> không phụ thuộc FPS, không bỏ sót tick ----------
+                const dt = Math.max(0, Math.min(50, t - O.last)); O.last = t;
+                if (s.hp <= 0 || !opp || opp.hp <= 0) { finishO(s); return; }          // ai đó đã hạ gục giữa chừng
+                if (!opp.frozen && O.phase !== 'punch') opp.freezeFor(1e9, 'sp15', s);  // phòng stun bị gỡ ngoài ý muốn (round / hệ thống khác); sau khi tung cú đấm thì KHÔNG khóa lại
+                s.vx = 0; s.vy = 0; s.y = opp.y;
+
+                if (O.phase === 'in') {                                                  // ---------- GIAI ĐOẠN 2: LAO TỚI ----------
+                    O.clock += dt;
+                    const p = Math.min(1, O.clock / LS.IN_MS), e = 1 - Math.pow(1 - p, 3), nx = O.sx + (O.tx - O.sx) * e;
+                    sweepBolts(s, O.px, nx, s.y, 9, 130); O.px = nx; s.x = nx;
+                    if (p >= 1) { O.phase = 'slash'; O.t3 = Math.max(0, O.clock - LS.IN_MS); O.px = s.x; O.enteredNow = true; }
+                }
+                if (O.phase === 'slash') {                                               // ---------- GIAI ĐOẠN 3 + 4: LƯỚT QUA LƯỚT LẠI + SÁT THƯƠNG ----------
+                    if (O.enteredNow) O.enteredNow = false; else O.t3 += dt;               // khung đầu tiên đã mang sẵn phần dư từ giai đoạn lao tới
+                    const T = Math.min(O.t3, LS.SLASH_MS);
+                    // sát thương: mỗi 0,5s đúng 1 lần, bắt kịp nếu khung hình bị chậm
+                    while (O.tick < LS.TICKS && O.t3 >= (O.tick + 1) * LS.TICK_MS) {
+                        O.tick++; slashDamageTick(s, opp, O);
+                        if (opp.hp <= 0) { finishO(s); return; }
+                    }
+                    // chuyển động: sóng tam giác trái <-> phải quanh đối thủ (thật sự di chuyển qua hai phía)
+                    const u = (T % (2 * LS.PASS_MS)) / LS.PASS_MS, tri = u <= 1 ? u : 2 - u;
+                    const nx = clamp(opp.x - O.dir * LS.AMP + O.dir * (2 * LS.AMP * tri), leftWall, rightWall);
+                    s.facing = (nx - O.px) >= 0 ? 1 : (nx - O.px) < 0 ? -1 : s.facing;
+                    sweepBolts(s, O.px, nx, s.y, 8, 130);
+                    if (Math.floor(O.t3 / LS.PASS_MS) !== Math.floor((O.t3 - dt) / LS.PASS_MS)) {   // điểm quay đầu: tia sét bùng ra ở CẢ HAI phía
+                        for (const sd of [-1, 1]) for (let i = 0; i < 2; i++) bolt15(opp.x + sd * LS.AMP, s.y - 2, opp.x + sd * (LS.AMP + rr(20, 70)), s.y - rr(40, 130), { amp: 10, life: 7, w: 2.6 });
+                        sparks15(nx, s.y, 3);
+                    }
+                    for (const sd of [-1, 1]) bolt15(opp.x + sd * (LS.AMP + 55), s.y - rr(20, 120), opp.x + sd * (LS.AMP - 25), s.y - rr(20, 120), { amp: 8, life: 5, w: 1.6 });   // tia sét hai bên, mỏng để vẫn thấy đối thủ
+                    stunArcs(opp);
+                    O.px = nx; s.x = nx;
+                    if (O.t3 >= LS.SLASH_MS && O.tick >= LS.TICKS) {                     // ---------- đủ 3 giây & đủ 6 tick -> đòn kết thúc ----------
+                        const d = (opp.x >= s.x) ? 1 : -1;
+                        O.dir = d; s.facing = d; s.x = clamp(opp.x - d * 85, leftWall, rightWall);
+                        O.hidden = false; O.phase = 'punch'; O.pt = 0; O.hit = false;
+                        for (let i = 0; i < 8; i++) bolt15(s.x + rr(-14, 14), s.y - rr(10, 100), s.x + rr(-110, 110), s.y - rr(0, 130), { amp: 12, life: 9, w: 2.8 });
+                        sparks15(s.x, s.y, 10); camera.triggerShake(10); sfx15('thunder');
+                    }
+                } else if (O.phase === 'punch') {                                        // ---------- GIAI ĐOẠN 5: CÚ ĐẤM KẾT THÚC ----------
+                    O.pt += dt; s.x = clamp(s.x, leftWall, rightWall);
+                    if (!O.hit && O.pt >= LS.WINDUP_MS) {
+                        O.hit = true;
+                        const d = O.dir, x0 = opp.x, dmg = LS.PUNCH_DMG * mult15(s), hp0 = opp.hp;
+                        if (opp.frozen && opp.frozen.kind === 'sp15') opp.releaseFreeze();       // thả stun ngay trước đòn: cú đấm là thứ hất văng
+                        opp.takeHit(dmg, d * (LS.KNOCK() / 11.34), -12, true, s, true);          // +5 điểm HP & knockback đi qua hệ thống đẩy lùi cũ
+                        if (opp.state === 'knockdown') startSlide15(opp, d, LS.KNOCK(), x0);       // quãng bay đúng 1/4 map
+                        const real = Math.round((hp0 - opp.hp) * 10) / 10;
+                        spawnFloatingText(opp.x, opp.y - 160, 'ĐẤM ÁNH SÁNG!! -' + real, '#dc2626', 1.6);
+                        spawnHitSparks((s.x + opp.x) / 2 + d * 15, opp.y - 78, '#facc15', true);
+                        for (let i = 0; i < 10; i++) bolt15(opp.x, opp.y - 78, opp.x + rr(-130, 130), opp.y - 78 + rr(-90, 90), { amp: 12, life: 10, w: 3 });
+                        hitstopFrames = 8; impactFlashFrames = 4; camera.triggerShake(26); sfx15('punch', true, 1); sfx15('thunder');
+                    }
+                    if (O.pt >= LS.END_MS) finishO(s);                                  // ---------- GIAI ĐOẠN 6: kết thúc & dọn dẹp ----------
+                }
+            };
+
+            // Tư thế cú đấm kết thúc (thân hình chỉ hiện ở giai đoạn này)
+            const _gcp15 = SP.getCastPose;
+            SP.getCastPose = function () {
+                const st = this._sp15;
+                if (this.castType === 'lightspeed' && st && st.o) {
+                    const O = st.o, P = (o) => Object.assign(this.getDefaultPose(), o);
+                    if (O.phase === 'punch' && O.pt >= LS.WINDUP_MS)
+                        return P({ hipX: 12, hipY: -42, neckX: 26, neckY: -86, headX: 34, headY: -106, lShoulderX: 20, lShoulderY: -84, rShoulderX: 20, rShoulderY: -84,
+                            rElbowX: 64, rElbowY: -85, rHandX: 118, rHandY: -86, lElbowX: 4, lElbowY: -72, lHandX: -6, lHandY: -60, lKneeX: -8, lKneeY: -22, lFootX: -28, rKneeX: 30, rKneeY: -22, rFootX: 44 });
+                    return P({ hipX: -6, hipY: -44, neckX: -6, neckY: -92, headX: -4, headY: -112, lShoulderX: -2, rShoulderX: -2,
+                        rElbowX: -16, rElbowY: -84, rHandX: -32, rHandY: -92, lElbowX: 16, lElbowY: -84, lHandX: 30, lHandY: -98, lKneeX: -14, lFootX: -24, rKneeX: 14, rFootX: 22 });
+                }
+                return _gcp15.apply(this, arguments);
+            };
+
+            // Văng đúng 1/4 map (cùng cơ chế "trượt nốt phần dư" của Smash / Đấm thời gian)
+            function startSlide15(f, dir, dist, x0) {
+                f._slide15 = { tx: clamp(((typeof x0 === 'number') ? x0 : f.x) + dir * dist, leftWall, rightWall), fin: 8 };
+            }
+            const _update15 = SP.update;
+            SP.update = function () {
+                const r = _update15.apply(this, arguments);
+                const sl = this._slide15;
+                if (sl) {
+                    if (this.hp <= 0 && this.state !== 'knockdown') this._slide15 = null;
+                    else if (this.frozen) this._slide15 = null;
+                    else if (this.state === 'knockdown') {
+                        if ((this.x <= leftWall && this.vx > 0) || (this.x >= rightWall && this.vx < 0)) this.vx = 0;     // chạm mép thì dừng, không nảy lại
+                    } else if (this.state === 'idle' || this.state === 'hitstun' || this.state === 'run') {
+                        this.x = clamp(this.x + (sl.tx - this.x) / sl.fin, leftWall, rightWall); this.vx = 0;
+                        if (--sl.fin <= 0) this._slide15 = null;
+                    } else this._slide15 = null;
+                }
+                return r;
+            };
+
+            // Đang tung O: không thể bị đánh trúng / không điều khiển được; đối thủ bị stun: không dash/nhảy/đánh/đỡ
+            const _th15 = SP.takeHit;
+            SP.takeHit = function () {
+                const st = this._sp15;
+                if (st && st.o && st.o.phase !== 'lock') return;     // đang lướt với tốc độ ánh sáng: miễn nhiễm
+                if (this._slide15) this._slide15 = null;
+                return _th15.apply(this, arguments);
+            };
+            ['triggerAttack', 'triggerJump', 'triggerGuard'].forEach(fn => {
+                const prev = SP[fn];
+                SP[fn] = function () { if (stunned15(this) || (this._sp15 && this._sp15.o)) return; return prev.apply(this, arguments); };
+            });
+
+            // ------------------------------------------------------------------
+            // Vòng cập nhật mỗi khung hình + dọn dẹp
+            // ------------------------------------------------------------------
+            function tick15() {
+                const t = now15();
+                live15.forEach(s => {
+                    const st = s._sp15;
+                    if (!st) { live15.delete(s); return; }
+                    if (st.o && s.castType !== 'lightspeed') finishO(s);                    // chiêu bị hủy bởi hệ thống khác -> thả stun, hiện thân hình
+                    if (st.sup && s.hp <= 0) endSuper(s);
+                    if (st.dash) stepDash(s, st);
+                    if (st.sup) {
+                        if (t >= st.sup.endAt) endSuper(s);
+                        else if ((s.animTime & 3) === 0) {                                      // hào quang tốc độ khi chạy nhanh
+                            sparks15(s.x, s.y, 1);
+                            if (Math.abs(s.vx) > s.speed * 0.5) bolt15(s.x - s.facing * 20, s.y - rr(10, 100), s.x - s.facing * rr(50, 100), s.y - rr(10, 100), { amp: 6, life: 5, w: 1.8 });
+                        }
+                    }
+                    if (!st.sup && !st.dash && !st.o) live15.delete(s);
+                });
+            }
+            const _upd15 = updateProjectiles;
+            updateProjectiles = function () { const r = _upd15.apply(this, arguments); tick15(); return r; };
+
+            function resetAll15() {
+                [player, bot, ...Array.from(live15)].forEach(s => {
+                    const st = s && s._sp15; if (!st) return;
+                    if (st.o) finishO(s);
+                    if (st.sup) endSuper(s);
+                    st.dash = null; st.o = null; st.sup = null;
+                    if (s._slide15) s._slide15 = null;
+                });
+                live15.clear(); fx15.length = 0;
+            }
+            const _cs15 = clearSpecials;
+            clearSpecials = function () { resetAll15(); return _cs15.apply(this, arguments); };       // sang round mới / reset trận
+            const _sf15 = setupFighter;
+            setupFighter = function (s) { if (s && s._sp15) { if (s._sp15.o) finishO(s); if (s._sp15.sup) endSuper(s); s._sp15.dash = null; live15.delete(s); } return _sf15.apply(this, arguments); };
+
+            // Mô tả nhân vật (giữ nguyên cách ghi cũ: chỉ thay dòng I và O của Speed)
+            if (CHARACTERS.speed && Array.isArray(CHARACTERS.speed.skillText)) {
+                CHARACTERS.speed.skillText = CHARACTERS.speed.skillText.map(t =>
+                    t.startsWith('I ·') ? 'I · Siêu tốc độ (chạy x2 trong 3s, Dash x2 + gây sát thương, không hồi chiêu Dash)'
+                    : t.startsWith('O ·') ? 'O · Tốc độ ánh sáng (lướt vô hình 3s: 15 HP + stun, đấm kết thúc 5 HP, hất 1/4 map)' : t);
+            }
+            /*__TEST_HOOK__*/
+            console.info('[UPD14.2] Speed: I Siêu tốc độ + O Tốc độ ánh sáng loaded.');
+        })();
+
+
+        // =====================================================================
+        // [UPD6.5 APPEND-ONLY PATCH] STRENGTH · I "Nham Tảng Kích" + O "Địa Thiên Phá"
+        //  * KHÔNG xóa / KHÔNG sửa code cũ: chiêu I (cpunch) và O (chop / Biểu Liên Hoa) cũ vẫn còn nguyên
+        //    trong file (SKILL_IMPL.cpunch / SKILL_IMPL.chop / CASTS.cpunch / CASTS.chop ...), chỉ là phím I và O
+        //    của Strength giờ trỏ sang hai kiểu skill mới: 'rocksmash' và 'earthshatter'.
+        //  * Tái sử dụng hệ thống sẵn có: beginCast/endCast/cancelCast, getCastPose (nội suy xương),
+        //    freezeFor (Stun) + takeHit (trừ HP, hất văng), cơ chế trượt knockback "_slide15" (đúng quãng),
+        //    blastRings / spawnDust / spawnHitSparks / camera.triggerShake / hitstop, bảng hồi chiêu cdAt.
+        //  * Sát thương = điểm HP cố định trừ thẳng vào hp (500 HP - 25 = 475 HP).
+        //  * Hồi chiêu: KHÔNG đổi cd mặc định. Chỉ khi chiêu O MISS thì đặt hồi = 50% cd (đọc trực tiếp def.cd).
+        // =====================================================================
+        (function strengthUPD65() {
+            const T_I = 'rocksmash', T_O = 'earthshatter', KIND = 'str65';
+            const DMG_I = 25, DMG_O1 = 5, DMG_O2 = 5, DMG_O3 = 30;      // điểm HP cố định
+            const sm = (p) => { p = clamp(p, 0, 1); return p * p * (3 - 2 * p); };
+            const lerp = (a, b, t) => a + (b - a) * t;
+            const R_RANGE = () => WORLD_S() / 3;                         // tầm nhắm / tầm kích hoạt = 1/3 map (UPD6.5b: nâng từ 1/4)
+            const KB_DIST = () => WORLD_S() / 5;                         // hất văng ngang = 1/5 map
+            const KB_V = () => KB_DIST() / 11.34;                        // cùng hiệu chỉnh ma sát với Ghost / Speed
+            const dmgOf = (s, pts) => pts * ((s && s.skillMult) || 1);
+            const sfx = (name, a, b) => { try { if (window.SFX && typeof window.SFX[name] === 'function') window.SFX[name](a, b); } catch (e) { } };
+            const live = (o) => !!o && o.hp > 0;
+
+            // ---------------------------------------------------------------
+            // Sàn / tầng
+            // ---------------------------------------------------------------
+            function floorOf(f) {
+                let fl = groundY;
+                const ps = platformsCached();
+                for (let i = 0; i < ps.length; i++) {
+                    const p = ps[i];
+                    if (f.x >= p.x0 - 5 && f.x <= p.x1 + 5 && Math.abs(f.y - p.top) <= 34) fl = Math.min(fl, p.top);
+                }
+                return fl;
+            }
+            function sameTier(a, b) {
+                if (!a || !b || !a.grounded || !b.grounded) return false;
+                return Math.abs(floorOf(a) - floorOf(b)) <= 18 && Math.abs(a.y - b.y) <= 26;
+            }
+            function supportY(floor, x) {
+                if (floor >= groundY - 1) return groundY;
+                const ps = platformsCached();
+                for (let i = 0; i < ps.length; i++) if (Math.abs(ps[i].top - floor) < 2 && x >= ps[i].x0 - 5 && x <= ps[i].x1 + 5) return floor;
+                return groundY;
+            }
+
+            // ---------------------------------------------------------------
+            // Danh sách hiệu ứng / vật thể
+            // ---------------------------------------------------------------
+            const rocks65 = [];      // tảng đá đang bay (chiêu I)
+            const debris65 = [];     // mảnh đá vụn (hiệu ứng thuần hình ảnh, KHÔNG gây sát thương)
+            const smoke65 = [];      // khói bụi sát đất
+            const cracks65 = [];     // vết nứt (chiêu O)
+            const ghosts65 = [];     // bóng mờ tốc biến / lao xuống
+            const streaks65 = [];    // vệt sáng
+            const pillars65 = [];    // trụ đá trồi lên dưới chân đối thủ (chiêu O) – vẽ phía sau nhân vật
+
+            // ---------------------------------------------------------------
+            // Hình tảng đá: đa giác thô ráp, có mặt cắt sáng/tối, vân nứt (không phải hộp vuông / hình cầu)
+            // ---------------------------------------------------------------
+            function makeShape(seed) {
+                let a = seed >>> 0;
+                const rnd = () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+                const n = 15, pts = [], inner = [];
+                for (let i = 0; i < n; i++) {
+                    const ang = (i / n) * TAU + (rnd() - 0.5) * 0.24;
+                    const rad = 0.78 + rnd() * 0.28;
+                    let x = Math.cos(ang) * rad, y = Math.sin(ang) * rad;
+                    if (y > 0.55) y = 0.55 + (y - 0.55) * 0.35;                   // đáy hơi bẹt như khối đá nằm trên đất
+                    pts.push([x, y]);
+                    inner.push([x * (0.5 + rnd() * 0.16) + (rnd() - 0.5) * 0.1, y * (0.5 + rnd() * 0.16) + (rnd() - 0.5) * 0.1]);
+                }
+                const cracks = [];
+                for (let k = 0; k < 6; k++) {
+                    const i0 = (rnd() * n) | 0, p0 = pts[i0];
+                    const x0 = p0[0] * 0.94, y0 = p0[1] * 0.94, x1 = (rnd() - 0.5) * 0.7, y1 = (rnd() - 0.5) * 0.7;
+                    cracks.push([[x0, y0], [lerp(x0, x1, 0.5) + (rnd() - 0.5) * 0.2, lerp(y0, y1, 0.5) + (rnd() - 0.5) * 0.2], [x1, y1]]);
+                }
+                const specks = [];
+                for (let k = 0; k < 16; k++) { const ang = rnd() * TAU, rad = Math.sqrt(rnd()) * 0.8; specks.push([Math.cos(ang) * rad, Math.sin(ang) * rad * 0.85, 0.02 + rnd() * 0.04]); }
+                return { pts, inner, cracks, specks, c: [(rnd() - 0.5) * 0.16, (rnd() - 0.5) * 0.16] };
+            }
+            const shade = (g, k) => { g = clamp(Math.round(g), 0, 255); return 'rgb(' + g + ',' + g + ',' + clamp(g + (k || 8), 0, 255) + ')'; };
+            function drawRock65(c, x, y, W, H, rot, sh, alpha) {
+                c.save(); c.translate(x, y); c.rotate(rot || 0);
+                if (alpha !== undefined) c.globalAlpha *= alpha;
+                const hw = W / 2, hh = H / 2, n = sh.pts.length;
+                const P = sh.pts.map(p => [p[0] * hw, p[1] * hh]), Q = sh.inner.map(p => [p[0] * hw, p[1] * hh]), C = [sh.c[0] * hw, sh.c[1] * hh];
+                const LIGHT = -2.3;                                                // ánh sáng từ góc trên-trái
+                const lit = (mx, my) => 0.5 + 0.5 * Math.cos(Math.atan2(my, mx) - LIGHT);
+                c.lineJoin = 'round';
+                // lớp nền
+                c.fillStyle = '#4b5563'; c.beginPath(); P.forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])); c.closePath(); c.fill();
+                for (let i = 0; i < n; i++) {
+                    const a = P[i], b = P[(i + 1) % n], qa = Q[i], qb = Q[(i + 1) % n];
+                    const mx = (a[0] + b[0]) / 2 - C[0], my = (a[1] + b[1]) / 2 - C[1];
+                    c.fillStyle = shade(62 + lit(mx, my) * 112 + ((i * 37) % 5) * 3, 9);              // mặt ngoài
+                    c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.lineTo(qb[0], qb[1]); c.lineTo(qa[0], qa[1]); c.closePath(); c.fill();
+                    const ix = (qa[0] + qb[0]) / 2 - C[0], iy = (qa[1] + qb[1]) / 2 - C[1];
+                    c.fillStyle = shade(78 + lit(ix, iy) * 92 + ((i * 53) % 7) * 2, 6);               // mặt trong (tạo chiều sâu)
+                    c.beginPath(); c.moveTo(C[0], C[1]); c.lineTo(qa[0], qa[1]); c.lineTo(qb[0], qb[1]); c.closePath(); c.fill();
+                    c.strokeStyle = 'rgba(17,24,39,.35)'; c.lineWidth = 1.2; c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(qa[0], qa[1]); c.stroke();
+                }
+                // vân đá + cạnh sáng
+                c.lineCap = 'round';
+                sh.cracks.forEach(cr => { c.strokeStyle = 'rgba(17,24,39,.62)'; c.lineWidth = Math.max(1.5, W * 0.009); c.beginPath(); cr.forEach((p, i) => i ? c.lineTo(p[0] * hw, p[1] * hh) : c.moveTo(p[0] * hw, p[1] * hh)); c.stroke(); });
+                for (let i = 0; i < n; i++) {
+                    const a = P[i], b = P[(i + 1) % n], l = lit((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+                    if (l > 0.72) { c.strokeStyle = 'rgba(229,231,235,.55)'; c.lineWidth = Math.max(2, W * 0.012); c.beginPath(); c.moveTo(a[0] * 0.97, a[1] * 0.97); c.lineTo(b[0] * 0.97, b[1] * 0.97); c.stroke(); }
+                }
+                sh.specks.forEach(sp => { c.fillStyle = 'rgba(31,41,55,.4)'; c.beginPath(); c.arc(sp[0] * hw, sp[1] * hh, sp[2] * W, 0, TAU); c.fill(); });
+                // viền ngoài
+                c.strokeStyle = '#1f2937'; c.lineWidth = Math.max(3, W * 0.016);
+                c.beginPath(); P.forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])); c.closePath(); c.stroke();
+                c.restore();
+            }
+
+            // ---------------------------------------------------------------
+            // Hiệu ứng nhỏ dùng chung
+            // ---------------------------------------------------------------
+            function burstDebris(x, y, n, spread, up, opts) {
+                opts = opts || {};
+                for (let i = 0; i < n; i++) {
+                    const a = rr(-Math.PI, 0) + (opts.dir ? opts.dir * 0.3 : 0);
+                    const sp = rr(0.4, 1) * spread;
+                    debris65.push({
+                        x: x + rr(-(opts.w || 10), (opts.w || 10)), y: y + rr(-4, 4), vx: Math.cos(a) * sp, vy: Math.sin(a) * sp * 0.9 - up * rr(0.5, 1),
+                        rot: rr(0, TAU), vr: rr(-0.3, 0.3), s: rr(opts.min || 4, opts.max || 12), life: 0, max: rr(34, 70), g: rr(0.5, 0.75),
+                        col: ['#6b7280', '#4b5563', '#9ca3af', '#374151', '#78716c'][(Math.random() * 5) | 0], floor: opts.floor !== undefined ? opts.floor : null,
+                        sides: 4 + ((Math.random() * 2) | 0), jag: rr(0.6, 1)
+                    });
+                }
+            }
+            function puffSmoke(x, y, n, spread, big) {
+                for (let i = 0; i < n; i++) {
+                    smoke65.push({ x: x + rr(-14, 14), y: y - rr(0, 10), vx: rr(-1, 1) * spread, vy: -rr(0.15, 0.9), r: rr(14, 26) * (big ? 1.4 : 1), vr: rr(0.8, 1.7) * (big ? 1.3 : 1), life: 0, max: rr(34, 58), a: rr(0.5, 0.78) });
+                }
+            }
+            function ringAt(x, y, max, life) { blastRings.push({ x, y, r: 12, max, life: life || 16, maxLife: life || 16 }); }
+            function ghostOf(f, life, alpha) { ghosts65.push({ f, x: f.x, y: f.y, facing: f.facing, pose: Object.assign({}, f.currentPose), life: 0, max: life || 10, a: alpha || 0.5 }); }
+            function dust(x, y, n, dir) { spawnDust(x, y, n, dir || 0); }
+
+            function updateFx65() {
+                for (let i = debris65.length - 1; i >= 0; i--) {
+                    const d = debris65[i]; d.life++; d.vy += d.g; d.x += d.vx; d.y += d.vy; d.rot += d.vr;
+                    const fy = d.floor !== null ? d.floor : groundY;
+                    if (d.y >= fy - 2) { d.y = fy - 2; if (Math.abs(d.vy) > 2.4) { d.vy *= -0.38; d.vx *= 0.7; } else { d.vy = 0; d.vx *= 0.8; d.vr *= 0.7; } }
+                    if (d.life > d.max) debris65.splice(i, 1);
+                }
+                for (let i = smoke65.length - 1; i >= 0; i--) {
+                    const p = smoke65[i]; p.life++; p.x += p.vx; p.y += p.vy; p.vx *= 0.97; p.r += p.vr * (1 - p.life / p.max * 0.6);
+                    if (p.life > p.max) smoke65.splice(i, 1);
+                }
+                for (let i = ghosts65.length - 1; i >= 0; i--) { ghosts65[i].life++; if (ghosts65[i].life > ghosts65[i].max) ghosts65.splice(i, 1); }
+                for (let i = streaks65.length - 1; i >= 0; i--) { streaks65[i].life++; if (streaks65[i].life > streaks65[i].max) streaks65.splice(i, 1); }
+                for (let i = cracks65.length - 1; i >= 0; i--) {
+                    const k = cracks65[i];
+                    if (k.fading) { k.fade++; if (k.fade > 34) cracks65.splice(i, 1); }
+                    else if (k.owner && !k.owner._o65) k.fading = true;           // chiêu đã kết thúc => vết nứt mờ dần rồi biến mất
+                }
+            }
+
+            // ---------------------------------------------------------------
+            // Pose (tư thế xương). Tất cả dùng getCastPose + lerpPose của hệ thống cũ.
+            // ---------------------------------------------------------------
+            const PS = {
+                STAND: {},
+                // ---- chiêu I ----
+                I_CROUCH: { hipX: -6, hipY: -28, neckX: 12, neckY: -66, headX: 20, headY: -82, lShoulderX: 8, lShoulderY: -62, rShoulderX: 8, rShoulderY: -62,
+                    lElbowX: 20, lElbowY: -42, lHandX: 30, lHandY: -24, rElbowX: 26, rElbowY: -42, rHandX: 44, rHandY: -26,
+                    lKneeX: -10, lKneeY: -16, lFootX: -24, lFootY: 0, rKneeX: 26, rKneeY: -16, rFootX: 30, rFootY: 0 },
+                I_PLANT: { hipX: -10, hipY: -34, neckX: 28, neckY: -60, headX: 40, headY: -68, lShoulderX: 22, lShoulderY: -58, rShoulderX: 22, rShoulderY: -58,
+                    lElbowX: 38, lElbowY: -30, lHandX: 52, lHandY: 3, rElbowX: 56, rElbowY: -30, rHandX: 80, rHandY: 3,
+                    lKneeX: -8, lKneeY: -20, lFootX: -26, lFootY: 0, rKneeX: 22, rKneeY: -20, rFootX: 34, rFootY: 0 },
+                I_MID: { hipX: -8, hipY: -34, neckX: 14, neckY: -72, headX: 22, headY: -86, lShoulderX: 12, lShoulderY: -68, rShoulderX: 12, rShoulderY: -68,
+                    lElbowX: 34, lElbowY: -52, lHandX: 50, lHandY: -36, rElbowX: 54, rElbowY: -52, rHandX: 78, rHandY: -38,
+                    lKneeX: -12, lKneeY: -20, lFootX: -28, lFootY: 0, rKneeX: 24, rKneeY: -20, rFootX: 36, rFootY: 0 },
+                I_HOLD: { hipX: 2, hipY: -50, neckX: 6, neckY: -98, headX: 10, headY: -118, lShoulderX: 4, lShoulderY: -94, rShoulderX: 4, rShoulderY: -94,
+                    lElbowX: 16, lElbowY: -124, lHandX: 30, lHandY: -156, rElbowX: 30, rElbowY: -122, rHandX: 50, rHandY: -154,
+                    lKneeX: -12, lKneeY: -26, lFootX: -26, lFootY: 0, rKneeX: 20, rKneeY: -26, rFootX: 32, rFootY: 0 },
+                I_WIND: { hipX: -10, hipY: -48, neckX: -12, neckY: -96, headX: -18, headY: -114, lShoulderX: -14, lShoulderY: -92, rShoulderX: -14, rShoulderY: -92,
+                    lElbowX: -30, lElbowY: -116, lHandX: -34, lHandY: -148, rElbowX: -18, rElbowY: -120, rHandX: -12, rHandY: -152,
+                    lKneeX: -16, lKneeY: -26, lFootX: -34, lFootY: 0, rKneeX: 22, rKneeY: -24, rFootX: 34, rFootY: 0 },
+                I_THROW: { hipX: 12, hipY: -44, neckX: 34, neckY: -84, headX: 46, headY: -96, lShoulderX: 30, lShoulderY: -82, rShoulderX: 30, rShoulderY: -82,
+                    lElbowX: 62, lElbowY: -84, lHandX: 96, lHandY: -76, rElbowX: 70, rElbowY: -88, rHandX: 108, rHandY: -86,
+                    lKneeX: -4, lKneeY: -22, lFootX: -30, lFootY: 0, rKneeX: 34, rKneeY: -30, rFootX: 54, rFootY: 0 },
+                // ---- chiêu O ----
+                O_CROUCH: { hipX: -8, hipY: -30, neckX: 10, neckY: -70, headX: 16, headY: -86, lShoulderX: 6, lShoulderY: -66, rShoulderX: 6, rShoulderY: -66,
+                    lElbowX: -14, lElbowY: -48, lHandX: -24, lHandY: -30, rElbowX: -6, rElbowY: -46, rHandX: -14, rHandY: -28,
+                    lKneeX: -12, lKneeY: -16, lFootX: -28, lFootY: 0, rKneeX: 24, rKneeY: -16, rFootX: 32, rFootY: 0 },
+                O_RAISE: { hipX: -8, hipY: -50, neckX: -10, neckY: -98, headX: -16, headY: -118, lShoulderX: -10, lShoulderY: -94, rShoulderX: -10, rShoulderY: -94,
+                    lElbowX: -4, lElbowY: -126, lHandX: 2, lHandY: -160, rElbowX: 6, rElbowY: -124, rHandX: 12, rHandY: -158,
+                    lKneeX: -14, lKneeY: -26, lFootX: -30, lFootY: 0, rKneeX: 20, rKneeY: -26, rFootX: 34, rFootY: 0 },
+                O_SLAM: { hipX: -6, hipY: -36, neckX: 30, neckY: -62, headX: 44, headY: -66, lShoulderX: 24, lShoulderY: -60, rShoulderX: 24, rShoulderY: -60,
+                    lElbowX: 44, lElbowY: -32, lHandX: 62, lHandY: 2, rElbowX: 50, rElbowY: -30, rHandX: 72, rHandY: 2,
+                    lKneeX: -6, lKneeY: -22, lFootX: -28, lFootY: 0, rKneeX: 26, rKneeY: -24, rFootX: 40, rFootY: 0 },
+                O_BLINK: { hipX: 6, hipY: -44, neckX: 16, neckY: -90, headX: 24, headY: -108, lShoulderX: 12, lShoulderY: -86, rShoulderX: 12, rShoulderY: -86,
+                    lElbowX: -10, lElbowY: -84, lHandX: -30, lHandY: -86, rElbowX: -4, rElbowY: -88, rHandX: -24, rHandY: -96,
+                    lKneeX: -8, lKneeY: -24, lFootX: -24, lFootY: -6, rKneeX: 18, rKneeY: -26, rFootX: 20, rFootY: -4 },
+                O_RAISE_AIR: { hipX: -8, hipY: -50, neckX: -10, neckY: -98, headX: -16, headY: -118, lShoulderX: -10, lShoulderY: -94, rShoulderX: -10, rShoulderY: -94,
+                    lElbowX: -4, lElbowY: -126, lHandX: 2, lHandY: -160, rElbowX: 6, rElbowY: -124, rHandX: 12, rHandY: -158,
+                    lKneeX: -8, lKneeY: -34, lFootX: -20, lFootY: -14, rKneeX: 16, rKneeY: -34, rFootX: 24, rFootY: -12 },
+                O_SMASH: { hipX: 6, hipY: -46, neckX: 26, neckY: -84, headX: 38, headY: -96, lShoulderX: 20, lShoulderY: -80, rShoulderX: 20, rShoulderY: -80,
+                    lElbowX: 34, lElbowY: -84, lHandX: 38, lHandY: -58, rElbowX: 42, rElbowY: -82, rHandX: 46, rHandY: -62,
+                    lKneeX: -8, lKneeY: -34, lFootX: -20, lFootY: -14, rKneeX: 16, rKneeY: -34, rFootX: 24, rFootY: -12 },
+                O_FALL: { hipX: 0, hipY: -48, neckX: 4, neckY: -96, headX: 6, headY: -116, lShoulderX: 2, lShoulderY: -92, rShoulderX: 2, rShoulderY: -92,
+                    lElbowX: -24, lElbowY: -84, lHandX: -48, lHandY: -76, rElbowX: 26, rElbowY: -84, rHandX: 50, rHandY: -76,
+                    lKneeX: -10, lKneeY: -28, lFootX: -22, lFootY: -4, rKneeX: 14, rKneeY: -28, rFootX: 22, rFootY: -4 }
+            };
+            const PZ = (s, o) => Object.assign(s.getDefaultPose(), o);
+            const pz = (s, A, B, t) => s.lerpPose(PZ(s, A), PZ(s, B), clamp(t, 0, 1));
+
+            // ---------------------------------------------------------------
+            // ============================ CHIÊU I ============================
+            // Nham Tảng Kích: cúi -> cắm tay -> nhấc đá -> lấy đà -> ném (tự nhắm trong 1/4 map) -> nổ 25 HP + hất 1/5 map
+            // ---------------------------------------------------------------
+            const I = {
+                CROUCH_END: 16, TENSION_END: 18, PLANT_START: 18, PLANT_END: 30, CONTACT: 31, PLANT_HOLD_END: 36,   // UPD6.5b: tổng chiêu I 176 -> 116 khung (đúng -1s @60fps)
+                LIFT_START: 36, LIFT_END: 76, STRAIN_END: 80, WIND_END: 92, THROW_END: 97, RELEASE: 97, END: 116,
+                ROCK_W: 236, ROCK_H: 250, SPEED: 21
+            };
+
+            function heldRockXf(s, pose, R) {
+                const f = R.f, lp = clamp((f - I.LIFT_START) / (I.LIFT_END - I.LIFT_START), 0, 1);
+                const em = sm(lp / 0.5), sc = lerp(0.3, 1, em);
+                const W = I.ROCK_W * sc, H = I.ROCK_H * sc;
+                const hx = (pose.lHandX + pose.rHandX) / 2, hy = (pose.lHandY + pose.rHandY) / 2;
+                const down = (1 - em) * 58;                                     // bắt đầu chôn dưới đất, được kéo dần lên
+                return { cx: hx, cy: hy + 14 + down - H / 2, W, H, rot: clamp((hx - 36) * 0.006, -0.45, 0.45), em };
+            }
+
+            function poseI(s) {
+                const R = s._r65, f = R.f, tr = Math.sin(f * 1.9) * 1.4;
+                let P;
+                if (f < I.CROUCH_END) P = pz(s, PS.STAND, PS.I_CROUCH, sm(f / I.CROUCH_END));                             // 1) cúi người từ từ
+                else if (f < I.PLANT_START) P = PZ(s, PS.I_CROUCH);
+                else if (f < I.PLANT_END) { const p = (f - I.PLANT_START) / (I.PLANT_END - I.PLANT_START); P = pz(s, PS.I_CROUCH, PS.I_PLANT, p * p); }   // 2) cắm hai tay xuống đất (tăng tốc)
+                else if (f < I.LIFT_START) P = PZ(s, PS.I_PLANT);
+                else if (f < I.LIFT_END) {                                                                               // 3) nhấc đá: tay đi từ dưới lên, thân ngẩng dần
+                    const p = (f - I.LIFT_START) / (I.LIFT_END - I.LIFT_START);
+                    P = p < 0.5 ? pz(s, PS.I_PLANT, PS.I_MID, sm(p / 0.5)) : pz(s, PS.I_MID, PS.I_HOLD, sm((p - 0.5) / 0.5));
+                } else if (f < I.STRAIN_END) { P = PZ(s, PS.I_HOLD); P.hipY += tr; P.lHandY += tr; P.rHandY -= tr; }          // gồng
+                else if (f < I.WIND_END) P = pz(s, PS.I_HOLD, PS.I_WIND, sm((f - I.STRAIN_END) / (I.WIND_END - I.STRAIN_END)));    // 4) lấy đà
+                else if (f < I.THROW_END) { const p = (f - I.WIND_END) / (I.THROW_END - I.WIND_END); P = pz(s, PS.I_WIND, PS.I_THROW, 1 - (1 - p) * (1 - p)); }  // ném
+                else P = pz(s, PS.I_THROW, PS.STAND, sm((f - I.THROW_END) / (I.END - I.THROW_END)));                      // 6) trở lại tư thế chiến đấu
+                return P;
+            }
+
+            SKILL_IMPL[T_I] = {
+                can: (s) => groundIdle(s) && !s.frozen,
+                start(s) {
+                    const o = enemyOf(s);
+                    if (o) s.facing = o.x >= s.x ? 1 : -1;
+                    s.beginCast(T_I);
+                    s._r65 = { f: 0, shape: makeShape((Math.random() * 1e9) | 0), released: false, originX: s.x, floor: floorOf(s), fx: {} };
+                    setPrincipleBadge('NHAM TẢNG KÍCH! (Rock Smash)', 110);
+                }
+            };
+
+            function endI65(s) { s._r65 = null; }
+
+            CASTS[T_I] = function (s) {
+                const R = s._r65;
+                if (!R) { s.endCast(); return; }
+                if (roundState.locked || s.hp <= 0) { cancelI65(s, true); s.endCast(); return; }
+                R.f++; const f = R.f; s.castTimer = f; s._cf65 = f; s.vx = 0;
+                const dir = s.facing || 1, px = s.x + dir * 66;
+
+                if (f === I.CONTACT) {                                             // 2) hai tay cắm xuống: bụi + rung nhẹ tại chỗ tiếp xúc
+                    dust(px, s.y, 12, dir); dust(s.x + dir * 40, s.y, 6, -dir);
+                    burstDebris(px, s.y, 8, 4.5, 3, { floor: s.y, w: 26 });
+                    ringAt(px, s.y - 3, 76, 13);
+                    camera.triggerShake(6); sfx('quake', false);
+                }
+                if (f >= I.LIFT_START && f < I.LIFT_END) {                         // 3) kéo đá lên: đất đá vỡ + bụi
+                    if (f === I.LIFT_START) sfx('rumble', 1.1, 0.9);
+                    if (f % 4 === 0) { dust(px, s.y, 3, dir); burstDebris(px, s.y, 2, 3.2, 3, { floor: s.y, w: 34, min: 3, max: 9 }); }
+                    if (f % 6 === 0) camera.triggerShake(3);
+                }
+                if (f === I.LIFT_END + 4) {                                        // nếu đối thủ đã đứng sang phía bên kia thì quay mặt lại trước khi lấy đà
+                    const o = enemyOf(s);
+                    if (o && Math.abs(o.x - s.x) > 20) s.facing = o.x >= s.x ? 1 : -1;
+                }
+                if (f === I.RELEASE) releaseRock65(s, R);                          // 4) tảng đá rời tay
+                if (f >= I.END) { endI65(s); s.endCast(); }
+            };
+
+            function releaseRock65(s, R) {
+                const k = heldRockXf(s, s.currentPose, R), dir = s.facing || 1;
+                const en = enemyOf(s);
+                const inRange = live(en) && Math.abs(en.x - R.originX) <= R_RANGE();        // chỉ tự nhắm khi đối thủ trong 1/4 map (tính từ chỗ Strength đứng)
+                const toward = live(en) ? (en.x >= s.x ? 1 : -1) : dir;
+                R.released = true;
+                rocks65.push({
+                    owner: s, shape: R.shape, x: s.x + dir * k.cx, y: s.y + k.cy, W: k.W, H: k.H, rot: dir * k.rot, vr: 0.07 * toward,
+                    vx: toward * (inRange ? 12 : 17), vy: inRange ? -3 : -6, speed: I.SPEED, homing: inRange, lost: false,
+                    originX: R.originX, floor: R.floor, age: 0, hit: false
+                });
+                camera.triggerShake(8); dust(s.x + dir * 30, s.y, 6, dir); sfx('gust');
+                spawnFloatingText(s.x, s.y - 175, inRange ? 'NHAM TẢNG KÍCH!' : 'NÉM!', '#374151', 1.3);
+                if (!inRange) spawnFloatingText(s.x, s.y - 150, 'NGOÀI 1/3 MAP', '#78716c', 0.9);
+            }
+
+            function cancelI65(s, quiet) {
+                const R = s._r65; if (!R) return;
+                if (!R.released && R.f >= I.LIFT_START && !quiet) {                // đá đang cầm trên tay vỡ vụn (không gây sát thương)
+                    const k = heldRockXf(s, s.currentPose, R), dir = s.facing || 1;
+                    burstDebris(s.x + dir * k.cx, s.y + k.cy, 16, 6, 4, { w: 40, min: 6, max: 16 }); puffSmoke(s.x + dir * k.cx, s.y + k.cy + 40, 5, 2, true);
+                }
+                s._r65 = null;
+            }
+
+            function distPointSeg(px, py, ax, ay, bx, by) {
+                const vx = bx - ax, vy = by - ay, l2 = vx * vx + vy * vy;
+                const t = l2 ? clamp(((px - ax) * vx + (py - ay) * vy) / l2, 0, 1) : 0;
+                return Math.hypot(px - (ax + vx * t), py - (ay + vy * t));
+            }
+
+            function crumbleRock(r, why) {                                          // đá rơi xuống đất / hết hạn: vỡ vụn, KHÔNG gây sát thương
+                const y = supportY(r.floor, r.x);
+                burstDebris(r.x, y, 20, 6.5, 4, { w: 50, min: 5, max: 15, floor: y }); puffSmoke(r.x, y, 8, 2.4, true); dust(r.x, y, 14, 0);
+                ringAt(r.x, y - 6, 130, 16); camera.triggerShake(why === 'land' ? 9 : 3); sfx('quake', false);
+                if (why === 'land') spawnFloatingText(r.x, y - 140, 'RƠI XUỐNG ĐẤT', '#78716c', 1);
+            }
+
+            function explodeRock(r, en) {
+                const s = r.owner, dir = en.x >= s.x ? 1 : -1, x0 = en.x;
+                const cx = (r.x + en.x) / 2, cy = en.y - 70;
+                r.hit = true;                                                       // CHỈ MỘT lần sát thương cho mỗi lần ném
+                const hp0 = en.hp;
+                en.takeHit(dmgOf(s, DMG_I), dir * KB_V(), -11, true, s, true);       // 25 điểm HP + hất tung/văng
+                if (en.state === 'knockdown') en._slide15 = { tx: clamp(x0 + dir * KB_DIST(), leftWall, rightWall), fin: 8 };   // văng đúng 1/5 map
+                const real = Math.round((hp0 - en.hp) * 10) / 10;
+                // nổ đá: bụi, mảnh, khói, vòng sóng, rung màn hình
+                burstDebris(cx, cy, 34, 11, 6, { w: 40, min: 5, max: 16, floor: groundY }); puffSmoke(cx, cy + 20, 9, 3.4, true);
+                for (let k = 0; k < 18; k++) { const a = k / 18 * TAU, sp = rr(3, 9); particles.push({ type: 'spark', x: cx, y: cy, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 2, length: rr(8, 18), color: k % 3 ? '#9ca3af' : '#f8fafc', alpha: 1, decay: 0.05 }); }
+                ringAt(cx, cy, 230, 22); ringAt(cx, cy, 150, 16);
+                spawnHitSparks(cx, cy, '#e5e7eb', true); dust(en.x, en.y, 14, dir);
+                spawnFloatingText(en.x, en.y - 170, 'NHAM TẢNG KÍCH!! -' + real, '#374151', 1.5);
+                hitstopFrames = Math.max(hitstopFrames, 7); impactFlashFrames = Math.max(impactFlashFrames, 3); camera.triggerShake(24);
+                sfx('quake', true);
+            }
+
+            function updateRocks65() {
+                for (let i = rocks65.length - 1; i >= 0; i--) {
+                    const r = rocks65[i], s = r.owner;
+                    r.age++;
+                    if (roundState.locked || !s || r.age > 260) { crumbleRock(r, 'end'); rocks65.splice(i, 1); continue; }
+                    const en = enemyOf(s);
+                    if (r.homing) {
+                        if (!live(en) || Math.abs(en.x - r.originX) > R_RANGE() + 1) {   // đối thủ ra khỏi tầm nhắm => mất khả năng tự bẻ hướng
+                            r.homing = false; r.lost = true; spawnFloatingText(r.x, r.y - 120, 'MẤT MỤC TIÊU', '#78716c', 0.9);
+                        } else {
+                            const dx = en.x - r.x, dy = (en.y - 62) - r.y, d = Math.hypot(dx, dy) || 1;
+                            r.vx += (dx / d * r.speed - r.vx) * 0.16; r.vy += (dy / d * r.speed - r.vy) * 0.16;
+                            const m = Math.hypot(r.vx, r.vy) || 1; r.vx = r.vx / m * r.speed; r.vy = r.vy / m * r.speed;
+                        }
+                    } else r.vy += 0.62;
+                    r.x += r.vx; r.y += r.vy; r.rot += r.vr;
+                    if (r.age % 3 === 0) { dust(r.x - Math.sign(r.vx) * r.W * 0.3, r.y + r.H * 0.2, 1, 0); if (Math.random() < 0.5) burstDebris(r.x, r.y + r.H * 0.3, 1, 2, 0, { min: 3, max: 7, w: 20 }); }
+                    const landY = supportY(r.floor, r.x), restY = landY - r.H * 0.42;
+                    if (r.homing && r.y > restY) r.y = restY;
+                    if (r.homing && !r.hit && live(en)) {                             // va chạm thật với đối thủ
+                        const dd = distPointSeg(r.x, r.y, en.x, en.y - 112, en.x, en.y - 14);
+                        if (dd < r.H * 0.36 + 14) { explodeRock(r, en); rocks65.splice(i, 1); continue; }
+                    }
+                    if (!r.homing && r.y >= restY) { crumbleRock(r, 'land'); rocks65.splice(i, 1); continue; }     // ngoài tầm: rơi xuống đất, không sát thương
+                    if (r.x < leftWall - 400 || r.x > rightWall + 400) { rocks65.splice(i, 1); }
+                }
+            }
+
+            // ---------------------------------------------------------------
+            // ============================ CHIÊU O ============================
+            // Địa Thiên Phá
+            // ---------------------------------------------------------------
+            // UPD6.5b: tổng chiêu O (trừ thời gian vết nứt phụ thuộc khoảng cách) 216 -> 156 khung (đúng -1s @60fps)
+            const O = { WIND_CROUCH: 9, WIND_RAISE: 22, WIND_END: 28, SLAM: 7, RISE: 10, LAUNCH: 18, BLINK: 6, RAISE: 12, HOLD: 4, SMASH: 7,
+                DIVE_OPP: 14, LAND_HOLD: 6, FALL: 50, RECOVER: 12, ROCK_W: 214, ROCK_H: 250, RISE_VIS: 150, OFFSET: 40 };
+
+            function validO(s, o) {
+                return live(o) && !o.frozen && o.state !== 'knockdown' && o.state !== 'held' && !(o.hiddenFrames > 0) && sameTier(s, o) && Math.abs(o.x - s.x) <= R_RANGE();
+            }
+
+            SKILL_IMPL[T_O] = {
+                can: (s) => groundIdle(s) && !s.frozen,
+                start(s, def) {
+                    const o = enemyOf(s);
+                    if (!validO(s, o)) {                                           // MISS: không đập đất, không vết nứt, không sát thương
+                        s._o65Miss = true;
+                        if (s.cdAt && def) s.cdAt.KeyO = nowMs() + def.cd * 0.5;   // chỉ MISS mới giảm còn 50% (đọc trực tiếp cd hiện tại)
+                        spawnFloatingText(s.x, s.y - 160, 'MISS! (hồi chiêu còn 50%)', '#78716c', 1.1);
+                        sfx('block');
+                        return;
+                    }
+                    const dir = o.x >= s.x ? 1 : -1;
+                    s.facing = dir;
+                    s.beginCast(T_O);
+                    s._cf65 = 0;
+                    s._o65 = { target: o, dir, phase: 'windup', f: 0, floor: floorOf(s), tFloor: floorOf(o), tx: o.x, rock: null, crack: null, airY: 0, apexY: 0, shape: makeShape((Math.random() * 1e9) | 0), done: {} };
+                    setPrincipleBadge('ĐỊA THIÊN PHÁ! (Earth Shatter)', 130);
+                    spawnFloatingText(o.x, o.y - 170, 'AUTO AIM!', '#6b7280', 1);
+                }
+            };
+
+            // đặt đối thủ vào đúng vị trí / tư thế (trạng thái stun do ta điều khiển từng frame)
+            function pin(o, x, y, state, grounded) {
+                o.x = clamp(x, leftWall + 12, rightWall - 12); o.y = y; o.state = state; o.grounded = !!grounded;
+                o.vx = 0; o.vy = 0; o.attackPhase = 'none'; o.stateTimer = Math.max(o.stateTimer || 0, 2);
+                if (o.frozen && o.frozen.kind === KIND) o.frozen.left = 1e6;
+                if (typeof o.computeSkeletonPose === 'function') o.computeSkeletonPose();
+            }
+            function airActor(s, x, y, facing) { s.x = clamp(x, leftWall + 12, rightWall - 12); s.y = y; s.facing = facing; s.grounded = false; s.vx = 0; s.vy = -s.gravity; }
+            function groundActor(s, y) { s.y = y; s.grounded = true; s.vx = 0; s.vy = 0; }
+            const stunned65 = (o) => !!(o && o.frozen && o.frozen.kind === KIND);
+            function sinkRock(rk) {                                           // trụ đá vỡ / lún xuống đất (có hiệu ứng), rồi tự bị dọn
+                if (!rk || rk.crumble > 0) return;
+                rk.crumble = 0.0001;
+                burstDebris(rk.x, rk.floor, 14, 6, 4, { floor: rk.floor, w: 80, min: 4, max: 13 }); puffSmoke(rk.x, rk.floor, 5, 2.4, true);
+            }
+            function releaseOpp(o, safe) {
+                if (!o) return;
+                if (stunned65(o)) o.frozen = null;
+                if (safe && o.hp > 0 && !o.grounded) { o.state = 'knockdown'; o.stateTimer = 30; o.vx = 0; o.vy = 0; }
+                else if (safe && o.hp > 0 && (o.state === 'hitstun' || o.state === 'jump')) { o.state = 'idle'; }
+            }
+            function setPh(O_, name) { O_.phase = name; O_.f = 0; }
+
+            function abortO65(s, fromCancel) {
+                const Q = s._o65; if (!Q) return;
+                releaseOpp(Q.target, true);
+                if (Q.rock) sinkRock(Q.rock);
+                if (Q.crack) Q.crack.fading = true;
+                s._o65 = null;
+                if (!fromCancel) {
+                    if (s.y < Q.floor - 2) { s.grounded = false; s.vy = 0; }
+                    s.endCast();
+                }
+            }
+
+            function makeCrackPath(x0, x1, y) {
+                const pts = [], dir = x1 >= x0 ? 1 : -1, len = Math.abs(x1 - x0), step = 22, n = Math.max(2, Math.ceil(len / step));
+                for (let i = 0; i <= n; i++) pts.push({ x: lerp(x0, x1, i / n), y: y + 1 + (i === 0 || i === n ? 0 : rr(-5, 5)) });
+                const br = [];
+                for (let i = 2; i < n - 1; i += 2 + ((Math.random() * 2) | 0)) {
+                    const p = pts[i], up = Math.random() < 0.5 ? -1 : 1, l = rr(20, 46);
+                    br.push({ i, pts: [{ x: p.x, y: p.y }, { x: p.x + dir * l * 0.4, y: p.y + up * l * 0.35 }, { x: p.x + dir * l * 0.9, y: p.y + up * l * 0.5 + rr(-4, 4) }] });
+                }
+                return { pts, br };
+            }
+
+            function crackFront(k, p) {                                         // trả về danh sách điểm đã lan tới (nội suy điểm cuối)
+                const n = k.path.pts.length - 1, t = clamp(p, 0, 1) * n, i = Math.floor(t), fr = t - i, out = k.path.pts.slice(0, i + 1);
+                if (i < n) { const a = k.path.pts[i], b = k.path.pts[i + 1]; out.push({ x: lerp(a.x, b.x, fr), y: lerp(a.y, b.y, fr) }); }
+                return out;
+            }
+
+            function opponentOf(Q) { return Q.target; }
+
+            CASTS[T_O] = function (s) {
+                const Q = s._o65;
+                if (!Q) { s.endCast(); return; }
+                const o = Q.target;
+                if (roundState.locked || s.hp <= 0 || !o) { abortO65(s, false); return; }
+                if (o.hp <= 0 && Q.phase !== 'windup' && Q.phase !== 'slam') { endEarlyKO(s, Q); return; }
+                Q.f++; const f = Q.f, dir = Q.dir; s.castTimer = f; s._cf65 = (s._cf65 || 0) + 1; s.vx = 0;
+                if (stunned65(o)) o.frozen.left = 1e6;
+
+                switch (Q.phase) {
+                    case 'windup': {                                              // Giai đoạn 1a: cúi người + lấy đà (đưa hai tay lên như cầm búa khổng lồ)
+                        s.facing = dir; groundActor(s, Q.floor);
+                        if (f >= O.WIND_END) setPh(Q, 'slam');
+                        break;
+                    }
+                    case 'slam': {                                                // Giai đoạn 1b: hai tay giáng mạnh xuống mặt đất
+                        s.facing = dir; groundActor(s, Q.floor);
+                        if (f === 1) sfx('gust');
+                        if (f >= O.SLAM + 1) onSlam65(s, Q);                      // +1 khung để tư thế (nội suy xương) chạm đất trước khi nứt
+                        break;
+                    }
+                    case 'whiff': {
+                        groundActor(s, Q.floor);
+                        if (f >= 24) { abortO65(s, false); }
+                        break;
+                    }
+                    case 'crack': {                                               // Giai đoạn 2-3: vết nứt lan + đối thủ bị stun
+                        groundActor(s, Q.floor);
+                        const k = Q.crack, p = f / Q.dur;
+                        k.p = Math.min(1, p);
+                        pin(o, Q.tx, Q.tFloor, 'hitstun', true);
+                        const front = crackFront(k, k.p), fp = front[front.length - 1];
+                        if (f % 2 === 0) { burstDebris(fp.x, fp.y, 2, 4.2, 3.5, { floor: fp.y + 3, w: 6, min: 3, max: 8 }); }
+                        if (f % 3 === 0) { dust(fp.x, fp.y, 2, dir); }
+                        if (f % 3 === 0) camera.triggerShake(3);
+                        if (f % 14 === 0) sfx('rocks', 4, 0.2);
+                        if (f >= Q.dur) setPh(Q, 'rise');
+                        break;
+                    }
+                    case 'rise': {                                                // Giai đoạn 4: tảng đá trồi lên từ dưới chân, nâng đối thủ
+                        groundActor(s, Q.floor);
+                        if (f === 1) {
+                            Q.rock = { x: Q.tx, floor: Q.tFloor, vis: 0, crumble: 0, W: O.ROCK_W, H: O.ROCK_H, shape: Q.shape, rot: dir * 0.04 };
+                            pillars65.push(Q.rock);
+                            const hp0 = o.hp; o.takeHit(dmgOf(s, DMG_O1), 0, 0, false, s, true);            // lần 1: 5 điểm HP (đối thủ đang stun nên chỉ trừ HP)
+                            Q.dmgSeen = (Q.dmgSeen || 0) + (hp0 - o.hp);
+                            burstDebris(Q.tx, Q.tFloor, 22, 8, 7, { floor: Q.tFloor, w: 60, min: 5, max: 14 }); puffSmoke(Q.tx, Q.tFloor, 8, 2.6, true); dust(Q.tx, Q.tFloor, 14, 0);
+                            ringAt(Q.tx, Q.tFloor - 5, 170, 18);
+                            spawnFloatingText(o.x, Q.tFloor - 200, 'ĐÁ TRỒI LÊN!! -' + Math.round((hp0 - o.hp) * 10) / 10, '#374151', 1.4);
+                            camera.triggerShake(14); hitstopFrames = Math.max(hitstopFrames, 3); sfx('quake', true);
+                        }
+                        const vis = O.RISE_VIS * sm(f / O.RISE); Q.rock.vis = vis;
+                        pin(o, Q.tx, Q.tFloor - vis + 10, 'hitstun', false);
+                        if (f % 3 === 0) burstDebris(Q.tx, Q.tFloor, 2, 4, 3, { floor: Q.tFloor, w: 70, min: 3, max: 9 });
+                        if (f >= O.RISE) { Q.airRise = clamp(Q.tFloor * 0.42, 170, 270); Q.apexY = Q.tFloor - Q.airRise; setPh(Q, 'launch'); }
+                        break;
+                    }
+                    case 'launch': {                                              // Giai đoạn 4b: hất đối thủ bay thẳng lên trời
+                        groundActor(s, Q.floor);
+                        if (f === 1) { spawnFloatingText(o.x, o.y - 170, 'HẤT TUNG!', '#4b5563', 1.3); camera.triggerShake(10); dust(Q.tx, Q.tFloor, 8, 0); }
+                        const p = clamp(f / O.LAUNCH, 0, 1), e = 1 - Math.pow(1 - p, 2.2);
+                        Q.rock.vis = lerp(O.RISE_VIS, O.ROCK_H - 18, sm(f / 8));
+                        pin(o, Q.tx, lerp(Q.tFloor - O.RISE_VIS + 10, Q.apexY, e), 'knockdown', false);
+                        if (f % 3 === 0) { ghostOf(o, 8, 0.28); }
+                        if (f >= O.LAUNCH) setPh(Q, 'blink');
+                        break;
+                    }
+                    case 'blink': {                                               // Giai đoạn 5: đối thủ stun trên không, Strength TỐC BIẾN lên phía trên
+                        if (f === 1) {
+                            Q.bx0 = s.x; Q.by0 = s.y;
+                            Q.bx1 = clamp(Q.tx - dir * O.OFFSET, leftWall + 12, rightWall - 12); Q.by1 = Q.apexY - 68;   // đầu đối thủ (apex-114) ngang bụng Strength (y-46); thân trên cao hơn đầu
+                            ringAt(s.x, s.y - 50, 120, 12); dust(s.x, s.y, 8, 0);
+                            spawnFloatingText(o.x, o.y - 175, 'STUN TRÊN KHÔNG!', '#7c3aed', 1.1);
+                            sfx('dash', s);
+                        }
+                        pin(o, Q.tx, Q.apexY, 'jump', false);
+                        const p = clamp(f / O.BLINK, 0, 1), e = 1 - Math.pow(1 - p, 3);
+                        airActor(s, lerp(Q.bx0, Q.bx1, e), lerp(Q.by0, Q.by1, e), dir);
+                        ghostOf(s, 11, 0.5);
+                        if (f % 2 === 0) streaks65.push({ x1: Q.bx0, y1: Q.by0 - 60, x2: s.x, y2: s.y - 60, life: 0, max: 9, w: 10 });
+                        if (f >= O.BLINK) {
+                            airActor(s, Q.bx1, Q.by1, dir);
+                            ringAt(s.x, s.y - 50, 140, 14); spawnHitSparks(s.x, s.y - 60, '#f8fafc', false); camera.triggerShake(5);
+                            setPh(Q, 'raise');
+                        }
+                        break;
+                    }
+                    case 'raise': {                                               // Giai đoạn 6: dừng trên không, giơ hai tay lên trời + lấy đà
+                        airActor(s, Q.bx1, Q.by1, dir);
+                        pin(o, Q.tx, Q.apexY, 'jump', false);
+                        if (f >= O.RAISE + O.HOLD) setPh(Q, 'smash');
+                        break;
+                    }
+                    case 'smash': {                                               // Giai đoạn 7: giáng hai tay xuống đầu đối thủ
+                        airActor(s, Q.bx1, Q.by1, dir);
+                        pin(o, Q.tx, Q.apexY, 'jump', false);
+                        if (f === 1) sfx('gust');
+                        if (f >= O.SMASH + 1) onSmash65(s, Q);
+                        break;
+                    }
+                    case 'dive': {                                                // Giai đoạn 8-10: đối thủ lao cực nhanh xuống đất / Strength rơi từ từ
+                        diveStep65(s, Q);
+                        break;
+                    }
+                    case 'recover': {
+                        groundActor(s, Q.floor);
+                        if (f >= O.RECOVER) { finishO65(s, Q); }
+                        break;
+                    }
+                }
+            };
+
+            function endEarlyKO(s, Q) {                                          // đối thủ hết máu giữa chừng: thả an toàn, kết thúc gọn
+                const o = Q.target;
+                if (stunned65(o)) o.frozen = null;
+                if (o.state !== 'knockdown' || o.grounded) { const onFloor = o.y >= Q.tFloor - 1; o.state = 'knockdown'; o.stateTimer = 46; o.grounded = false; o.vx = Q.dir * 4; o.vy = onFloor ? -4 : 0; }
+                if (Q.rock) sinkRock(Q.rock);
+                if (Q.crack) Q.crack.fading = true;
+                s._o65 = null;
+                if (s.y < Q.floor - 2) { s.grounded = false; s.vy = 0; }
+                s.endCast();
+            }
+
+            function onSlam65(s, Q) {
+                const o = Q.target, dir = Q.dir, hx = s.x + dir * 67;
+                // chấn động tại chỗ hai tay đập xuống
+                dust(hx, Q.floor, 16, dir); burstDebris(hx, Q.floor, 14, 7, 5, { floor: Q.floor, w: 18 }); puffSmoke(hx, Q.floor, 4, 2, false);
+                ringAt(hx, Q.floor - 4, 150, 16); camera.triggerShake(16); sfx('quake', true);
+                // kiểm tra lại mục tiêu đúng lúc đập đất (cùng tầng, còn trong tầm)
+                const ok = live(o) && !o.frozen && o.state !== 'knockdown' && o.state !== 'held' && sameTier(s, o) && Math.abs(o.x - s.x) <= R_RANGE() * 1.08;
+                if (ok) {
+                    if (o.state === 'cast' && typeof o.cancelCast === 'function') o.cancelCast();
+                    o.freezeFor(1e6, KIND, s);                                    // tích hợp hệ thống stun hiện có (freezeFor) – chặn di chuyển / skill / né
+                }
+                if (!ok || !stunned65(o)) {                                       // hụt (đối thủ đã nhảy đi / né): vết nứt lan ngắn rồi tắt
+                    const far = hx + dir * 240;
+                    cracks65.push({ owner: s, path: makeCrackPath(hx, clamp(far, leftWall, rightWall), Q.floor), p: 0, fading: false, fade: 0, whiff: true, grow: 0 });
+                    Q.crack = cracks65[cracks65.length - 1]; Q.crack.p = 1; Q.crack.fading = true;
+                    spawnFloatingText(s.x, s.y - 160, 'TRƯỢT!', '#78716c', 1.2);
+                    setPh(Q, 'whiff'); return;
+                }
+                Q.tx = o.x; Q.tFloor = floorOf(o);
+                pin(o, Q.tx, Q.tFloor, 'hitstun', true);
+                Q.dist = Math.abs(Q.tx - hx);
+                Q.dur = Math.round(clamp(60 + 60 * (Q.dist / (WORLD_S() / 4)), 60, 120));   // giữ công thức thời gian lan cũ (theo 1/4 map) để cùng khoảng cách => cùng thời gian; vẫn 1–2 giây    // 1–2 giây tùy khoảng cách
+                const path = makeCrackPath(hx, Q.tx, Q.floor);
+                Q.crack = { owner: s, path, p: 0, fading: false, fade: 0, seed: Math.random() * 99 };
+                cracks65.push(Q.crack);
+                spawnFloatingText(o.x, o.y - 175, 'STUN!', '#7c3aed', 1.2);
+                sfx('rumble', Q.dur / 60, 1);
+                setPh(Q, 'crack');
+            }
+
+            function onSmash65(s, Q) {
+                const o = Q.target, dir = Q.dir, hx = o.x, hy = Q.apexY - 126;
+                const hp0 = o.hp; o.takeHit(dmgOf(s, DMG_O2), 0, 0, false, s, true);                  // lần 2: 5 điểm HP
+                spawnHitSparks(hx, hy, '#ffffff', true); ringAt(hx, hy, 190, 16);
+                for (let k = 0; k < 14; k++) { const a = rr(0, TAU), sp = rr(4, 10); particles.push({ type: 'spark', x: hx, y: hy, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, length: rr(8, 18), color: k % 2 ? '#e5e7eb' : '#9ca3af', alpha: 1, decay: 0.06 }); }
+                streaks65.push({ x1: hx - dir * 30, y1: hy - 70, x2: hx, y2: hy, life: 0, max: 8, w: 14 });
+                spawnFloatingText(hx, hy - 60, 'ĐẬP ĐẦU!! -' + Math.round((hp0 - o.hp) * 10) / 10, '#374151', 1.5);
+                camera.triggerShake(18); hitstopFrames = Math.max(hitstopFrames, 5); impactFlashFrames = Math.max(impactFlashFrames, 2); sfx('punch', true);
+                Q.diveY0 = Q.apexY; Q.sy0 = s.y; Q.landed = false; Q.knocked = false;
+                setPh(Q, 'dive');
+            }
+
+            function diveStep65(s, Q) {
+                const o = Q.target, dir = Q.dir, f = Q.f;
+                // --- đối thủ: lao thẳng xuống, tốc độ rất cao nhưng vẫn là chuyển động liên tục (có bóng mờ) ---
+                if (!Q.landed) {
+                    const p = clamp(f / O.DIVE_OPP, 0, 1), y = lerp(Q.diveY0, Q.tFloor, Math.pow(p, 1.8));
+                    pin(o, Q.tx, y, 'knockdown', false);
+                    if (f % 2 === 0) { ghostOf(o, 7, 0.32); streaks65.push({ x1: o.x + rr(-14, 14), y1: y - 130, x2: o.x + rr(-14, 14), y2: y - 30, life: 0, max: 5, w: 5 }); }
+                    if (p >= 1) {                                                 // --- chạm đất: khói bụi + 30 điểm HP (chỉ lúc này) ---
+                        Q.landed = true; Q.landF = f;
+                        pin(o, Q.tx, Q.tFloor, 'knockdown', true);
+                        const hp0 = o.hp; o.takeHit(dmgOf(s, DMG_O3), 0, 0, true, s, true);              // lần 3: 30 điểm HP
+                        puffSmoke(Q.tx, Q.tFloor, 16, 4.2, true); dust(Q.tx, Q.tFloor, 22, 0); dust(Q.tx, Q.tFloor, 10, dir);
+                        burstDebris(Q.tx, Q.tFloor, 26, 10, 6, { floor: Q.tFloor, w: 40, min: 4, max: 12 });
+                        ringAt(Q.tx, Q.tFloor - 8, 300, 26); ringAt(Q.tx, Q.tFloor - 8, 190, 18);
+                        const ck = { owner: s, path: makeCrackPath(Q.tx - 80, Q.tx + 80, Q.tFloor), p: 1, fading: true, fade: 10, whiff: true }; cracks65.push(ck);
+                        spawnHitSparks(Q.tx, Q.tFloor - 50, '#f8fafc', true);
+                        spawnFloatingText(Q.tx, Q.tFloor - 215, 'ĐẬP ĐẤT!! -' + Math.round((hp0 - o.hp) * 10) / 10, '#374151', 1.6);
+                        camera.triggerShake(28); hitstopFrames = Math.max(hitstopFrames, 7); impactFlashFrames = Math.max(impactFlashFrames, 4); sfx('fall'); sfx('quake', true);
+                        if (Q.rock) sinkRock(Q.rock);                                   // đá trụ vỡ / lún xuống sau cú va chạm
+                    }
+                } else if (!Q.knocked && f >= Q.landF + O.LAND_HOLD) {                // --- sau cú va chạm: thả stun rồi hất văng ngang 1/5 map ---
+                    Q.knocked = true;
+                    const x0 = o.x;
+                    if (stunned65(o)) o.frozen = null;
+                    o.takeHit(0, dir * KB_V(), -9, true, s, true);
+                    if (o.hp > 0 && o.state !== 'knockdown') { o.state = 'knockdown'; o.stateTimer = 46; o.grounded = false; o.vx = dir * KB_V(); o.vy = -9; }
+                    if (o.state === 'knockdown') o._slide15 = { tx: clamp(x0 + dir * KB_DIST(), leftWall, rightWall), fin: 8 };
+                    spawnFloatingText(o.x, o.y - 160, 'HẤT VĂNG!', '#4b5563', 1.2); camera.triggerShake(12); dust(x0, Q.tFloor, 8, dir);
+                } else if (Q.knocked && stunned65(o)) { o.frozen = null; }
+                // --- Strength: rơi từ từ xuống mặt đất (quá trình riêng, chậm hơn nhiều) ---
+                const p = clamp(f / O.FALL, 0, 1), e = sm(p);
+                if (p < 1) {
+                    airActor(s, Q.bx1, lerp(Q.sy0, Q.floor, e), dir);
+                } else {
+                    s.x = Q.bx1; groundActor(s, Q.floor);
+                    s.scaleX = 1.3; s.scaleY = 0.74; dust(s.x, s.y, 8, 0); camera.triggerShake(4); sfx('land', 1.2, s);
+                    setPh(Q, 'recover');
+                }
+            }
+
+            function finishO65(s, Q) {
+                const o = Q.target;
+                releaseOpp(o, false);
+                if (o && o.hp > 0 && o.state === 'hitstun' && o.frozen === null && o.grounded) o.state = 'idle';
+                if (Q.rock) sinkRock(Q.rock);
+                if (Q.crack) Q.crack.fading = true;
+                s._o65 = null; groundActor(s, Q.floor);
+                s.endCast();
+            }
+
+            function poseO(s) {
+                const Q = s._o65, f = Q.f, tr = Math.sin(f * 2.1) * 1.6;
+                switch (Q.phase) {
+                    case 'windup':
+                        if (f < O.WIND_CROUCH) return pz(s, PS.STAND, PS.O_CROUCH, sm(f / O.WIND_CROUCH));                          // cúi người
+                        if (f < O.WIND_RAISE) return pz(s, PS.O_CROUCH, PS.O_RAISE, sm((f - O.WIND_CROUCH) / (O.WIND_RAISE - O.WIND_CROUCH)));  // đưa hai tay lên cao như cầm búa
+                        { const P = PZ(s, PS.O_RAISE); P.lHandY += tr; P.rHandY -= tr; P.hipY += tr * 0.5; return P; }                  // dồn lực
+                    case 'slam': { const p = clamp(f / O.SLAM, 0, 1); return pz(s, PS.O_RAISE, PS.O_SLAM, p * p); }                // giáng xuống (tăng tốc)
+                    case 'whiff': return pz(s, PS.O_SLAM, PS.STAND, sm(f / 24));
+                    case 'crack': case 'rise': case 'launch': { const P = PZ(s, PS.O_SLAM); P.lHandY += Math.abs(tr) * 0.6; P.rHandY += Math.abs(tr) * 0.6; P.hipY += tr * 0.4; return P; }
+                    case 'blink': return PZ(s, PS.O_BLINK);
+                    case 'raise': return f < O.RAISE ? pz(s, PS.O_BLINK, PS.O_RAISE_AIR, sm(f / O.RAISE)) : (() => { const P = PZ(s, PS.O_RAISE_AIR); P.lHandY += tr; P.rHandY -= tr; return P; })();
+                    case 'smash': { const p = clamp(f / O.SMASH, 0, 1); return pz(s, PS.O_RAISE_AIR, PS.O_SMASH, p * p); }
+                    case 'dive': { const p = clamp(f / O.FALL, 0, 1); return pz(s, PS.O_SMASH, PS.O_FALL, sm(Math.min(1, f / 14))); }
+                    case 'recover': return pz(s, PS.O_CROUCH, PS.STAND, sm(f / O.RECOVER));
+                }
+                return PZ(s, PS.STAND);
+            }
+
+            // ---------------------------------------------------------------
+            // Móc vào hệ thống cũ (bọc hàm cũ, gọi lại bản gốc cho mọi trường hợp khác)
+            // ---------------------------------------------------------------
+            const _getCastPose65 = SP.getCastPose;
+            SP.getCastPose = function () {
+                if (this.charId === 'strength') {
+                    if (this.castType === T_I && this._r65) return poseI(this);
+                    if (this.castType === T_O && this._o65) return poseO(this);
+                }
+                return _getCastPose65.apply(this, arguments);
+            };
+
+            const _cancelCast65 = SP.cancelCast;
+            SP.cancelCast = function () {
+                if (this._r65) cancelI65(this, false);
+                if (this._o65) abortO65(this, true);
+                return _cancelCast65.apply(this, arguments);
+            };
+
+            // Đối thủ đang bị Địa Thiên Phá điều khiển: không chạy vật lý / AI / điều khiển cũ (tránh thoát stun)
+            const _update65 = SP.update;
+            SP.update = function (opponent, inputKeys) {
+                const f = this.frozen;
+                if (f && f.kind === KIND) {
+                    this.animTime++; f.left = 1000000; if (f.flash > 0) f.flash--;
+                    this.vx = 0; this.vy = 0;
+                    if (typeof this.computeSkeletonPose === 'function') this.computeSkeletonPose();
+                    return;
+                }
+                return _update65.apply(this, arguments);
+            };
+
+            const _dfo65 = drawFrozenOverlay;
+            drawFrozenOverlay = function (c, s) { if (s && s.frozen && s.frozen.kind === KIND) return; return _dfo65.apply(this, arguments); };
+
+            // Vẽ: đá đang cầm (I) và trụ đá dưới chân đối thủ (O) nằm PHÍA SAU nhân vật => tay / thân luôn hiện trước đá
+            function drawPillar65(c, rk) {
+                if (!rk || rk.vis <= 1) return;
+                const sink = rk.crumble > 0 ? sm(rk.crumble) : 0;
+                const vis = rk.vis * (1 - sink);
+                if (vis <= 1) return;
+                c.save(); c.beginPath(); c.rect(rk.x - 400, rk.floor - 1600, 800, 1600 + 1); c.clip();
+                drawRock65(c, rk.x, rk.floor - vis + rk.H / 2, rk.W, rk.H, rk.rot, rk.shape, 1 - sink * 0.4);
+                c.restore();
+            }
+            const _dps65 = SP.drawPoseSkeleton;
+            SP.drawPoseSkeleton = function (c, x, y, facing, sx, sy, pose, isGhost, ga) {
+                if (!isGhost) {
+                    const R = this._r65;
+                    if (R && this.state === 'cast' && this.castType === T_I && R.f >= I.LIFT_START && !R.released) {
+                        const k = heldRockXf(this, pose, R);
+                        c.save(); c.beginPath(); c.rect(x - 700, y - 1700, 1400, 1700 + 2); c.clip();
+                        drawRock65(c, x + facing * k.cx, y + k.cy, k.W, k.H, facing * k.rot, R.shape, 1);
+                        c.restore();
+                    }
+                    if (this === bot && pillars65.length) pillars65.forEach(rk => drawPillar65(c, rk));      // bot luôn được vẽ trước => trụ đá nằm sau CẢ HAI nhân vật
+                }
+                return _dps65.apply(this, arguments);
+            };
+
+            function drawCrack65(c, k) {
+                const Q = k.owner && k.owner._o65;
+                const prog = k.whiff ? 1 : (k.p || 0);
+                const front = crackFront(k, prog);
+                if (front.length < 2) return;
+                const fade = k.fading ? clamp(1 - k.fade / 34, 0, 1) : 1;
+                const t = nowMs() / 1000;
+                c.save(); c.globalAlpha = fade; c.lineCap = 'round'; c.lineJoin = 'round';
+                const stroke = (pts, w, col) => { c.strokeStyle = col; c.lineWidth = w; c.beginPath(); pts.forEach((p, i) => i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y)); c.stroke(); };
+                stroke(front, 26, 'rgba(120,53,15,.22)');                                  // đất bị nâng quanh vết nứt
+                stroke(front, 18, 'rgba(168,162,158,.55)');                                 // mép đất đá
+                stroke(front, 11, '#1c1917');                                               // lõi nứt tối
+                stroke(front, 5, '#44403c');
+                c.globalAlpha = fade * (0.7 + 0.3 * Math.sin(t * 30));
+                stroke(front, 2.6, '#fde68a');                                              // ánh sáng năng lượng bên trong
+                c.globalAlpha = fade;
+                k.path.br.forEach(b => {
+                    if (b.i > front.length - 1) return;
+                    stroke(b.pts, 7, '#1c1917'); c.globalAlpha = fade * 0.8; stroke(b.pts, 2, '#fbbf24'); c.globalAlpha = fade;
+                });
+                // mảnh đất nhỏ bật lên dọc theo vết nứt
+                for (let i = 1; i < front.length; i += 1) {
+                    const p = front[i], h = Math.abs(Math.sin(i * 12.9898 + t * 8 + (k.seed || 0))) * 9;
+                    c.fillStyle = i % 2 ? '#78716c' : '#57534e'; c.beginPath(); c.moveTo(p.x - 4, p.y - 8); c.lineTo(p.x + 1, p.y - 8 - h); c.lineTo(p.x + 5, p.y - 7); c.closePath(); c.fill();
+                }
+                c.restore();
+            }
+
+            function drawFx65(c) {
+                cracks65.forEach(k => drawCrack65(c, k));
+                smoke65.forEach(p => {
+                    const a = (1 - p.life / p.max) * p.a;
+                    c.save(); c.globalAlpha = a; c.translate(p.x, p.y); c.scale(1, 0.62);
+                    const g = c.createRadialGradient(0, 0, 0, 0, 0, p.r); g.addColorStop(0, 'rgba(229,231,235,1)'); g.addColorStop(0.6, 'rgba(156,163,175,.75)'); g.addColorStop(1, 'rgba(107,114,128,0)');
+                    c.fillStyle = g; c.beginPath(); c.arc(0, 0, p.r, 0, TAU); c.fill(); c.restore();
+                });
+                ghosts65.forEach(g => { try { g.f.drawPoseSkeleton(c, g.x, g.y, g.facing, 1, 1, g.pose, true, g.a * (1 - g.life / g.max)); } catch (e) { } });
+                streaks65.forEach(sk => {
+                    const a = 1 - sk.life / sk.max;
+                    c.save(); c.globalAlpha = a; c.lineCap = 'round';
+                    c.strokeStyle = 'rgba(255,255,255,.35)'; c.lineWidth = sk.w * 2; c.beginPath(); c.moveTo(sk.x1, sk.y1); c.lineTo(sk.x2, sk.y2); c.stroke();
+                    c.strokeStyle = '#ffffff'; c.lineWidth = sk.w * 0.5; c.beginPath(); c.moveTo(sk.x1, sk.y1); c.lineTo(sk.x2, sk.y2); c.stroke(); c.restore();
+                });
+                rocks65.forEach(r => {
+                    c.save();
+                    c.fillStyle = 'rgba(0,0,0,.18)'; const gy = supportY(r.floor, r.x); const sc = clamp(1 - (gy - r.y) / 700, 0.35, 1);
+                    c.beginPath(); c.ellipse(r.x, gy + 2, r.W * 0.42 * sc, 9 * sc, 0, 0, TAU); c.fill();
+                    c.strokeStyle = 'rgba(209,213,219,.35)'; c.lineWidth = 16; c.lineCap = 'round'; c.beginPath(); c.moveTo(r.x, r.y); c.lineTo(r.x - r.vx * 3.2, r.y - r.vy * 3.2); c.stroke();
+                    c.restore();
+                    drawRock65(c, r.x, r.y, r.W, r.H, r.rot, r.shape, 1);
+                });
+                debris65.forEach(d => {
+                    const a = clamp(1 - (d.life - d.max * 0.6) / (d.max * 0.4), 0, 1);
+                    c.save(); c.globalAlpha = a; c.translate(d.x, d.y); c.rotate(d.rot); c.fillStyle = d.col; c.strokeStyle = '#1f2937'; c.lineWidth = 1.4;
+                    c.beginPath(); for (let i = 0; i < d.sides; i++) { const an = i / d.sides * TAU, rd = d.s * (i % 2 ? d.jag : 1); i ? c.lineTo(Math.cos(an) * rd, Math.sin(an) * rd) : c.moveTo(Math.cos(an) * rd, Math.sin(an) * rd); }
+                    c.closePath(); c.fill(); c.stroke(); c.restore();
+                });
+                // ngôi sao quay trên đầu đối thủ đang bị stun
+                [player, bot].forEach(o => {
+                    if (!stunned65(o) || o.hp <= 0) return;
+                    const t = nowMs() / 1000;
+                    c.save(); c.fillStyle = '#facc15'; c.strokeStyle = '#92400e'; c.lineWidth = 1.5;
+                    for (let i = 0; i < 3; i++) {
+                        const a = t * 5 + i * TAU / 3, sx = o.x + Math.cos(a) * 24, sy = o.y - 142 + Math.sin(a) * 6;
+                        c.beginPath(); for (let k = 0; k < 10; k++) { const rd = k % 2 ? 3.2 : 7, an = k * Math.PI / 5 - Math.PI / 2; k ? c.lineTo(sx + Math.cos(an) * rd, sy + Math.sin(an) * rd) : c.moveTo(sx + Math.cos(an) * rd, sy + Math.sin(an) * rd); }
+                        c.closePath(); c.fill(); c.stroke();
+                    }
+                    c.restore();
+                });
+            }
+
+            const _dse65 = drawSkillEffects;
+            drawSkillEffects = function (c) { _dse65.apply(this, arguments); drawFx65(c); };
+
+            const _updateProjectiles65 = updateProjectiles;
+            updateProjectiles = function () {
+                _updateProjectiles65.apply(this, arguments);
+                updateRocks65(); updateFx65();
+                for (let i = pillars65.length - 1; i >= 0; i--) {              // trụ đá lún xuống sau khi vỡ rồi bị dọn
+                    const q = pillars65[i];
+                    if (q.crumble > 0) { q.crumble += 1 / 16; if (q.crumble >= 1) pillars65.splice(i, 1); }
+                }
+            };
+
+            // Dọn dẹp khi sang round mới / kết thúc trận: không còn đá, vết nứt, stun hay timer nào sót lại
+            function cleanupAll65() {
+                rocks65.length = 0; debris65.length = 0; smoke65.length = 0; cracks65.length = 0; ghosts65.length = 0; streaks65.length = 0; pillars65.length = 0;
+                [player, bot].forEach(f => {
+                    if (f._o65) { releaseOpp(f._o65.target, false); }
+                    f._r65 = null; f._o65 = null; f._o65Miss = false;
+                    if (f.frozen && f.frozen.kind === KIND) f.frozen = null;
+                });
+            }
+            const _clearSpecials65 = clearSpecials;
+            clearSpecials = function () { _clearSpecials65.apply(this, arguments); cleanupAll65(); };
+            const _resetSkills65 = resetSkills;
+            resetSkills = function () { _resetSkills65.apply(this, arguments); cleanupAll65(); };
+
+            // HUD: nếu MISS thì thanh hồi chiêu O tính theo 50% cd
+            const _triggerSkill65 = SP.triggerSkill;
+            SP.triggerSkill = function (id) {
+                this._o65Miss = false;
+                const r = _triggerSkill65.apply(this, arguments);
+                if (id === 'KeyO' && this.charId === 'strength' && this._o65Miss) {
+                    const def = (CHAR_SKILLS.strength || {}).KeyO;
+                    if (def) this._oCdDuration42 = def.cd * 0.5;
+                }
+                return r;
+            };
+
+            // ---------------------------------------------------------------
+            // Gán phím I / O của Strength sang hai skill mới (KHÔNG đổi cd mặc định)
+            // ---------------------------------------------------------------
+            const LEGACY = { KeyI: Object.assign({}, CHAR_SKILLS.strength.KeyI), KeyO: Object.assign({}, CHAR_SKILLS.strength.KeyO) };   // giữ bản ghi cũ để tham khảo
+            CHAR_SKILLS.strength.KeyI.type = T_I; CHAR_SKILLS.strength.KeyI.name = 'Nham Tảng Kích'; CHAR_SKILLS.strength.KeyI.short = 'Nham Tảng';
+            CHAR_SKILLS.strength.KeyO.type = T_O; CHAR_SKILLS.strength.KeyO.name = 'Địa Thiên Phá'; CHAR_SKILLS.strength.KeyO.short = 'Địa Thiên';
+            if (CHARACTERS.strength && Array.isArray(CHARACTERS.strength.skillText)) {
+                CHARACTERS.strength.skillText = CHARACTERS.strength.skillText.map(t =>
+                    t.startsWith('I ·') ? 'I · Nham Tảng Kích (nhấc tảng đá khổng lồ, ném tự nhắm trong 1/3 map: 25 HP + hất văng 1/5 map)'
+                    : t.startsWith('O ·') ? 'O · Địa Thiên Phá (nứt đất lan tới đối thủ cùng tầng trong 1/3 map: 5 + 5 + 30 HP, hất văng 1/5 map; MISS hồi 50%)' : t);
+            }
+            window.__STRENGTH65 = { legacy: LEGACY, rocks: rocks65, cracks: cracks65, KB_DIST, R_RANGE };   // (để kiểm tra / gỡ lỗi)
+            console.info('[UPD6.5] Strength: I Nham Tảng Kích + O Địa Thiên Phá loaded.');
+        })();
 
     })();
     
