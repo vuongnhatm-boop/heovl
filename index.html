@@ -3420,7 +3420,7 @@
         SP.triggerDash = function (dir) {
             const before = this.state;
             _triggerDash.call(this, dir);
-            if (this.charId === 'time' && this.state === 'dash' && before !== 'dash' && this.stateTimer === 11) {
+            if (TF7.oldTimePassive && this.charId === 'time' && this.state === 'dash' && before !== 'dash' && this.stateTimer === 11) {   // [UPD7] nội tại cũ (tàng hình khi lướt) đã tắt
                 this.invisUntil = nowMs() + 500;
                 for (let i = 0; i < 8; i++) particles.push({ type: 'spark', x: this.x + rr(-14, 14), y: this.y - rr(20, 100), vx: rr(-2, 2), vy: rr(-2, 1), length: 9, color: '#86efac', alpha: 1, decay: 0.06 });
             }
@@ -5238,7 +5238,7 @@
                 for (let i = 0; i < 24; i++) { const a = i * TAU / 24 + now * 0.6, q = R * (0.35 + 0.6 * ((i * 37) % 10) / 10); c.fillStyle = i % 3 ? 'rgba(167,139,250,.8)' : 'rgba(96,165,250,.9)'; c.fillRect(f.x + Math.cos(a) * q, cy + Math.sin(a) * q * 0.6, 3, 3); }
                 c.restore();
             });
-            spRifts.forEach(r => {   // vết nứt không gian: khe đen tím có tia sét xanh (cao ~2 lần nhân vật)
+            if (!TF7.newFx) spRifts.forEach(r => {   // vết nứt không gian: khe đen tím có tia sét xanh (cao ~2 lần nhân vật)
                 const al = Math.min(1, r.age / 8), L = [[75, -130], [38, -84], [58, -52], [14, -14], [34, 22], [-14, 58], [-44, 130]], Rr = [[95, -122], [60, -70], [74, -40], [34, 2], [50, 34], [6, 70], [-30, 134]];
                 c.save(); c.translate(r.x, r.y - 120); c.globalAlpha = al; c.scale(1 + (r.act ? 0.04 * Math.sin(now * 20) : 0), 1);
                 c.shadowColor = '#7c3aed'; c.shadowBlur = 26; c.fillStyle = '#1b0b3a'; c.strokeStyle = '#a78bfa'; c.lineWidth = 3; c.lineJoin = 'round';
@@ -5292,15 +5292,15 @@
                 if (m.t < m.dur) continue;
                 const o = m.opp, s = m.owner;
                 blastRings.push({ x: m.tx, y: m.ty - 60, r: 20, max: 220, life: 20, maxLife: 20 });
-                spawnHitSparks(m.tx, m.ty - 40, '#fb923c', true); camera.triggerShake(18); spSfx('boom');
+                spawnHitSparks(m.tx, m.ty - 40, '#fb923c', true); camera.triggerShake(18); spSfx('boom'); tf7MeteorBoom(m.tx, m.ty);
                 if (o.hp > 0 && Math.abs(o.x - m.tx) < 120 && Math.abs(o.y - m.ty) < 120)       // dash (L / numpad 3) vẫn né được
-                    o.takeHit(HP_PERCENT_BASE * 0.07 * (s.skillMult || 1), (o.x >= m.tx ? 1 : -1) * 5, -9, m.k === 2, s, true);
+                    o.takeHit(HP_PERCENT_BASE * 0.10 * (s.skillMult || 1), (o.x >= m.tx ? 1 : -1) * 5, -9, m.k === 2, s, true);   // [UPD7] 7 -> 10 điểm HP
                 spMeteors.splice(i, 1);
             }
         }
         function drawMeteorFx(c) {
             const now = performance.now() / 1000;
-            spHoles.forEach(h => {
+            if (!TF7.newFx) spHoles.forEach(h => {
                 const a = Math.min(1, h.t / 15) * Math.min(1, (150 - h.t) / 20); if (a <= 0) return;
                 c.save(); c.globalAlpha = a; c.translate(h.x, h.y);
                 const g = c.createRadialGradient(0, 0, 10, 0, 0, 180); g.addColorStop(0, '#000'); g.addColorStop(.55, 'rgba(30,10,60,.95)'); g.addColorStop(1, 'rgba(124,58,237,0)');
@@ -5311,7 +5311,7 @@
                 for (let k = 0; k < 18; k++) { const ph = (now * 0.9 + k / 18) % 1, an = k * 2.4, q = 180 * (1 - ph); c.fillRect(Math.cos(an) * q, Math.sin(an) * q * 0.64, 3, 3); }
                 c.restore();
             });
-            spMeteors.forEach(m => {
+            if (!TF7.newFx) spMeteors.forEach(m => {
                 const f = (p) => ({ x: m.x0 + (m.tx - m.x0) * p, y: m.y0 + (m.ty - 60 - m.y0) * p * p });
                 const p = m.t / m.dur, a = f(p), b = f(Math.max(0, p - 0.06)), ang = Math.atan2(a.y - b.y, a.x - b.x);
                 c.save(); c.strokeStyle = 'rgba(251,146,60,.8)'; c.lineWidth = 3; c.beginPath(); c.ellipse(m.tx, m.ty, 70 + 50 * (1 - p), 16 + 10 * (1 - p), 0, 0, TAU); c.stroke(); c.restore();   // vòng báo điểm rơi
@@ -6657,11 +6657,11 @@
                 // giữ trong vùng hút nhưng không đặt trạng thái stun: animation di chuyển vẫn chạy
                 if(Math.abs(o.x-r.x)>88)o.x=r.x-Math.sign(dx||1)*88;
                 if(r.actT===60||r.actT===120){
-                    if(o.hp>0){const dmg=HP_PERCENT_BASE*.03*(s.skillMult||1);o.hp=Math.max(0,o.hp-dmg);updateHealthUI();spawnFloatingText(o.x,o.y-138,`-${Math.round(dmg)} (KHÔNG GIAN)`,'#6d28d9',.95);}
+                    if(o.hp>0){const dmg=HP_PERCENT_BASE*.04*(s.skillMult||1);o.hp=Math.max(0,o.hp-dmg);updateHealthUI();spawnFloatingText(o.x,o.y-138,`-${Math.round(dmg)} (KHÔNG GIAN)`,'#6d28d9',.95);}
                 }
             }
             if(r.life<=0){
-                if(r.act&&!r.exploded){r.exploded=true;const dir=o.x>=r.x?1:-1,dmg=HP_PERCENT_BASE*.05*(s.skillMult||1);
+                if(r.act&&!r.exploded){r.exploded=true;const dir=o.x>=r.x?1:-1,dmg=HP_PERCENT_BASE*.08*(s.skillMult||1);   /* [UPD7] U: 4+4+8 = 16 (cũ 3+3+5 = 11, +5 tổng) */
                     o.takeHit(dmg,dir*8,-7,false,s,true);o.vx=dir*10;o.vy=-7;
                     blastRings.push({x:r.x,y:r.y-65,r:12,max:150,life:20,maxLife:20});
                     spawnHitSparks(r.x,r.y-65,'#a78bfa',true);spawnFloatingText(o.x,o.y-160,`NỨT KHÔNG GIAN -${Math.round(dmg)}`,'#6d28d9',1.1);
@@ -6677,7 +6677,7 @@
                 // Không phụ thuộc trạng thái frozen còn tồn tại hay không: hai bàn phím nhận cùng một vụ nổ.
                 if(f.caught&&o&&o.hp>0){
                     if(o.frozen&&o.frozen.kind==='void')o.releaseFreeze();
-                    const dmg=HP_PERCENT_BASE*.20*(s.skillMult||1);
+                    const dmg=HP_PERCENT_BASE*.25*(s.skillMult||1);   // [UPD7] O: 20 -> 25 (+5)
                     o.takeHit(dmg,(o.x>=f.x?1:-1)*(WORLD_S()/4)/12.5,-14,true,s,true);
                     spawnFloatingText(o.x,o.y-160,`TUYỆT DIỆT!! -${Math.round(dmg)}`,'#4f46e5',1.6);
                     hitstopFrames=10;impactFlashFrames=5;camera.triggerShake(30);updateHealthUI();
@@ -6726,6 +6726,7 @@
     SP.drawPoseSkeleton=function(c,x,y,facing,sx,sy,pose,isGhost,ga){
         _drawPose42.apply(this,arguments);
         if(isGhost||this.charId!=='space')return;
+        if(TF7.newFx){drawMagicBook7(c,x,y,facing,sx,sy,pose);return;}   // [UPD7] sách mới (code sách cũ giữ bên dưới)
         c.save();c.translate(x,y);c.scale(facing*sx,sy);
         const bx=pose.lHandX,by=pose.lHandY;
         c.translate(bx-3,by-3);c.rotate(-.12);
@@ -6753,7 +6754,7 @@
             for(let j=0;j<5;j++){c.beginPath();c.ellipse(0,0,48+j*12,95+j*18,now*2.6+j*TAU/5,0,TAU);c.strokeStyle=j%2?'rgba(156,163,175,.85)':'rgba(255,255,255,.9)';c.lineWidth=5-j*.5;c.stroke();}
             for(let j=0;j<7;j++){const a=now*5+j*TAU/7;c.strokeStyle='rgba(229,231,235,.8)';c.lineWidth=4;c.beginPath();c.moveTo(Math.cos(a)*25,-110);c.quadraticCurveTo(Math.cos(a+1)*95,0,Math.cos(a+2)*28,130);c.stroke();}
             c.restore();}
-        spaceShots42.forEach(p=>{c.save();c.lineCap='round';c.shadowColor='#a855f7';c.shadowBlur=18;c.strokeStyle='rgba(216,180,254,.95)';c.lineWidth=8;c.beginPath();c.moveTo(p.x-p.dir*42,p.y);c.lineTo(p.x+p.dir*8,p.y);c.stroke();c.strokeStyle='#fff';c.lineWidth=2.5;c.beginPath();c.moveTo(p.x-p.dir*30,p.y);c.lineTo(p.x+p.dir*7,p.y);c.stroke();c.restore();});
+        if(!TF7.newFx)spaceShots42.forEach(p=>{c.save();c.lineCap='round';c.shadowColor='#a855f7';c.shadowBlur=18;c.strokeStyle='rgba(216,180,254,.95)';c.lineWidth=8;c.beginPath();c.moveTo(p.x-p.dir*42,p.y);c.lineTo(p.x+p.dir*8,p.y);c.stroke();c.strokeStyle='#fff';c.lineWidth=2.5;c.beginPath();c.moveTo(p.x-p.dir*30,p.y);c.lineTo(p.x+p.dir*7,p.y);c.stroke();c.restore();});
     }
 
     const _updateProjectiles42=updateProjectiles;
@@ -7375,7 +7376,7 @@
             if (this.charId === 'space' && spaceShots42.length > before) {
                 for (let i=before; i<spaceShots42.length; i++) {
                     const shot=spaceShots42[i];
-                    if (shot && shot.owner===this) shot.max=shot.cfg.range*4;
+                    if (shot && shot.owner===this) shot.max=shot.cfg.range*6;   // [UPD7] x4 -> x6
                 }
             }
             return result;
@@ -8162,6 +8163,416 @@
 
         console.info('[UPD4.2 FINAL] Three-column 2P picker and character tuning loaded.');
     })();
+
+    // =====================================================================
+    // [UPD7 APPEND-ONLY PATCH] TIME + SPACE
+    //  - Time: nội tại mới "Time Control", Animation + đồ họa chiêu O (Ngưng đọng thời gian)
+    //  - Space: sách phép thuật, tia đánh thường (x6, stun 0,2s), vết nứt U, hố đen + thiên thạch I
+    //  Code cũ không bị xóa: các hàm vẽ cũ vẫn còn trong file, chỉ bị tắt bằng cờ TF7.newFx.
+    // =====================================================================
+    const TF7 = window.TF7 = { newFx: true, oldTimePassive: false };   // gắn window để các hàm vẽ/logic cũ ở phạm vi khác cũng đọc được
+    const h7 = (n) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+    const ease7 = (u) => u < 0 ? 0 : u > 1 ? 1 : u * u * (3 - 2 * u);
+    const easeOut7 = (u) => { u = clamp(u, 0, 1); return 1 - Math.pow(1 - u, 3); };
+
+    // ------------------------------------------------------------------
+    // 1. TIME · NỘI TẠI "TIME CONTROL": đánh thường trúng => 10% stun 0,5s
+    // ------------------------------------------------------------------
+    {
+        const _uas7 = SP.updateAttackState;
+        SP.updateAttackState = function (o) {
+            if (this.charId !== 'time' || this.isClone) return _uas7.apply(this, arguments);
+            this._tf7Normal = true;                       // chỉ trong lúc đòn đánh thường đang kiểm tra va chạm
+            try { return _uas7.apply(this, arguments); } finally { this._tf7Normal = false; }
+        };
+        const _th7 = SP.takeHit;
+        SP.takeHit = function (damage, kx, ky, heavy, attacker, isSkill) {
+            const res = _th7.apply(this, arguments);
+            if (!isSkill && attacker && attacker !== this && attacker.charId === 'time' && !attacker.isClone && attacker._tf7Normal && damage > 0) {
+                const L = attacker._tf7Last, key = attacker.atkSerial || 0;
+                if (!(L && L.serial === key && L.victim === this && nowMs() - L.t < 500)) {   // 1 lần kiểm tra xác suất / 1 đòn trúng
+                    attacker._tf7Last = { serial: key, victim: this, t: nowMs() };
+                    if (Math.random() < 0.10 && this.hp > 0 && !this.frozen) {
+                        const sv = { vx: this.vx, vy: this.vy };
+                        this.freezeFor(30, 'stun', attacker);                     // đúng 0,5 giây (30 khung), không cộng dồn
+                        if (this.frozen && this.frozen.kind === 'stun') {
+                            this._stunSave8 = sv;                                  // hết stun trả lại vận tốc cũ (lớp UPD9 xử lý)
+                            spawnFloatingText(this.x, this.y - 175, 'TIME CONTROL! STUN 0,5s', '#16a34a', 1.15);
+                            ripples.push({ x: this.x, y: this.y - 70, r: 10, max: 120, life: 18, maxLife: 18, col: '#4ade80' });
+                            spawnHitSparks(this.x, this.y - 100, '#86efac', false);
+                        }
+                    }
+                }
+            }
+            return res;
+        };
+        if (CHARACTERS.time && CHARACTERS.time.skillText) CHARACTERS.time.skillText[0] = 'Nội tại · Time Control (10%: đánh thường trúng => stun 0,5s)';
+        if (CHARACTERS.space && CHARACTERS.space.skillText) CHARACTERS.space.skillText = CHARACTERS.space.skillText.map(t =>
+            t.startsWith('U ·') ? 'U · Vết nứt không gian (4% + 4% + nổ 8% = 16%)' :
+            t.startsWith('I ·') ? 'I · Thiên Thạch (10% mỗi quả)' :
+            t.startsWith('O ·') ? 'O · Tuyệt diệt (25%)' : t);
+    }
+
+    // ------------------------------------------------------------------
+    // 2. TIME · O: Animation đưa tay phải ra trước + vòng năng lượng + vùng đồng hồ
+    // ------------------------------------------------------------------
+    const TS_EXPAND0 = 8, TS_EXPAND = 60;         // vòng nhỏ ở bàn tay (8 khung) rồi mở rộng liên tục ~1 giây
+    {
+        const _gcp7 = SP.getCastPose;
+        SP.getCastPose = function () {
+            if (this.castType !== 'timestop' || this.charId !== 'time') return _gcp7.apply(this, arguments);
+            const t = this.castTimer || 0, P = (o) => Object.assign(this.getDefaultPose(), o);
+            if (t < 4) return P({ hipX: -4, neckX: -4, headX: -6, rShoulderX: -2, rShoulderY: -88, rElbowX: -8, rElbowY: -76, rHandX: 0, rHandY: -82,       // lấy đà: kéo tay phải về ngực
+                lElbowX: -16, lElbowY: -72, lHandX: -26, lHandY: -62, lKneeX: -14, lFootX: -22, rKneeX: 16, rFootX: 22 });
+            const tr = t >= 10 ? Math.sin(t * 1.7) * 1.2 : 0;
+            return P({ hipX: 5, hipY: -44, neckX: 11, neckY: -92, headX: 17, headY: -112, lShoulderX: 4, lShoulderY: -90, rShoulderX: 10, rShoulderY: -90,   // chỉ tay: vai - khuỷu - bàn tay duỗi thẳng ra trước
+                rElbowX: 48, rElbowY: -95, rHandX: 90, rHandY: -100 + tr,
+                lElbowX: -18, lElbowY: -76, lHandX: -30, lHandY: -66,
+                lKneeX: -14, lFootX: -26, rKneeX: 20, rFootX: 30 });
+        };
+        const _ts7 = CASTS.timestop;
+        CASTS.timestop = function (s, opp) {
+            const before = timeStop;
+            _ts7.apply(this, arguments);
+            if (timeStop && timeStop !== before) timeStop.fx7 = null;
+        };
+    }
+    const tsHand7 = (s) => { const p = s.currentPose || s.getDefaultPose(); return { x: s.x + (s.facing || 1) * (s.scaleX || 1) * p.rHandX, y: s.y + (s.scaleY || 1) * p.rHandY }; };
+    function tsFx7() {
+        if (!timeStop) return null;
+        if (!timeStop.fx7) {
+            const own = timeStop.owner, hnd = tsHand7(own), clocks = [];
+            const x0 = leftWall - 150, w = (rightWall - leftWall) + 300;
+            const add = (x, y, r, a, dep) => clocks.push({ x, y, r, a: Math.min(0.85, a * 1.6), dep, seed: clocks.length * 7.31, dir: h7(clocks.length * 3.3) > 0.5 ? 1 : -1, ph: h7(clocks.length * 9.1) * 6.28 });
+            for (let i = 0; i < 6; i++) add(x0 + h7(i * 5.1 + 1) * w, groundY - 520 - h7(i * 2.7) * 520, 120 + h7(i * 1.9) * 60, 0.2, 2);     // lớn, mờ, xa
+            for (let i = 0; i < 9; i++) add(x0 + h7(i * 4.3 + 7) * w, groundY - 80 - h7(i * 6.1 + 2) * 760, 48 + h7(i * 3.7) * 40, 0.38, 1);  // trung
+            for (let i = 0; i < 11; i++) add(x0 + h7(i * 8.9 + 3) * w, groundY - 40 - h7(i * 7.3 + 5) * 880, 20 + h7(i * 2.3) * 22, 0.5, 0);   // nhỏ, nhiều
+            for (let i = 0; i < 5; i++) { const an = -Math.PI * (0.1 + 0.8 * h7(i + 40)), d = 70 + h7(i + 50) * 230; add(own.x + Math.cos(an) * d * 1.4, own.y - 80 + Math.sin(an) * d, 22 + h7(i + 60) * 38, 0.55, 1); }  // gần Time
+            timeStop.fx7 = { cx: hnd.x, cy: hnd.y, clocks, ready: false };
+        }
+        const fx = timeStop.fx7, f = timeStop.enemy && timeStop.enemy.frozen;
+        const age = timeStop.total - (f ? f.left : 0), left = f ? f.left : 0;
+        if (age <= TS_EXPAND0 + 4) { const hnd = tsHand7(timeStop.owner); fx.cx = hnd.x; fx.cy = hnd.y; }   // vòng bám theo bàn tay rồi cố định
+        const Rmax = Math.hypot(Math.max(Math.abs(fx.cx - leftWall), Math.abs(fx.cx - rightWall)) + 500, 1500);
+        let R;
+        if (age < TS_EXPAND0) R = 5 + 9 * ease7(age / TS_EXPAND0);
+        else R = 14 + (Rmax - 14) * ease7((age - TS_EXPAND0) / TS_EXPAND);
+        const fade = left < 16 ? Math.max(0, left / 16) : 1;
+        return { fx, age, left, R, Rmax, fade };
+    }
+    function drawClock7(c, k, X, t, appear) {
+        const r = k.r * (0.9 + 0.1 * Math.sin(t * 1.3 + k.ph)) * (0.3 + 0.7 * appear), a = k.a * appear;
+        const x = k.x + Math.sin(t * 0.6 + k.ph) * (6 + k.dep * 5), y = k.y + Math.cos(t * 0.5 + k.ph) * (5 + k.dep * 5);
+        c.save(); c.translate(x, y); c.globalAlpha = a;
+        const g = c.createRadialGradient(0, 0, r * 0.05, 0, 0, r);
+        g.addColorStop(0, 'rgba(16,70,40,.55)'); g.addColorStop(1, 'rgba(34,197,94,.25)');
+        c.fillStyle = g; c.beginPath(); c.arc(0, 0, r, 0, TAU); c.fill();
+        c.strokeStyle = 'rgba(74,222,128,.28)'; c.lineWidth = Math.max(3, r * 0.2); c.beginPath(); c.arc(0, 0, r, 0, TAU); c.stroke();     // quầng sáng
+        c.strokeStyle = '#22ff7a'; c.lineWidth = Math.max(1.5, r * 0.07); c.stroke();
+        c.strokeStyle = '#bbf7d0'; c.lineWidth = 1.2; c.beginPath(); c.arc(0, 0, r * 0.86, 0, TAU); c.stroke();
+        c.strokeStyle = '#86efac'; c.lineWidth = Math.max(1, r * 0.03); c.beginPath();                                                  // 12 vạch giờ
+        for (let i = 0; i < 12; i++) { const an = i * TAU / 12, l = i % 3 === 0 ? 0.72 : 0.8; c.moveTo(Math.cos(an) * r * l, Math.sin(an) * r * l); c.lineTo(Math.cos(an) * r * 0.86, Math.sin(an) * r * 0.86); }
+        c.stroke();
+        if (r > 40) {                                                                                                                      // vòng thời gian quay + cung sáng
+            c.save(); c.setLineDash([r * 0.12, r * 0.18]); c.lineDashOffset = -t * 18 * k.dir; c.strokeStyle = 'rgba(190,255,210,.6)'; c.lineWidth = 2;
+            c.beginPath(); c.arc(0, 0, r * 1.18, 0, TAU); c.stroke(); c.restore();
+            c.strokeStyle = 'rgba(236,252,203,.8)'; c.lineWidth = 3; c.beginPath(); c.arc(0, 0, r * 1.06, t * k.dir + k.ph, t * k.dir + k.ph + 1.6); c.stroke();
+        }
+        c.lineCap = 'round'; c.strokeStyle = '#d9f99d';
+        const ha = k.ph + t * 0.35 * k.dir, ma = k.ph * 2 + t * 2.6 * k.dir;                                                              // kim giờ / kim phút chạy loạn
+        c.lineWidth = Math.max(2, r * 0.07); c.beginPath(); c.moveTo(0, 0); c.lineTo(Math.cos(ha) * r * 0.45, Math.sin(ha) * r * 0.45); c.stroke();
+        c.lineWidth = Math.max(1.5, r * 0.05); c.beginPath(); c.moveTo(0, 0); c.lineTo(Math.cos(ma) * r * 0.7, Math.sin(ma) * r * 0.7); c.stroke();
+        c.strokeStyle = '#ecfccb'; c.lineWidth = 1; c.beginPath(); c.moveTo(0, 0); c.lineTo(Math.cos(t * 7 * k.dir) * r * 0.78, Math.sin(t * 7 * k.dir) * r * 0.78); c.stroke();
+        c.fillStyle = '#ecfccb'; c.beginPath(); c.arc(0, 0, Math.max(2, r * 0.06), 0, TAU); c.fill();
+        c.restore();
+    }
+    drawTimeStopTint = function (c) {
+        if (!TF7.newFx) return;
+        const S = tsFx7(); if (!S) return;
+        const { fx, age, R, Rmax, fade } = S, t = nowMs() / 1000;
+        if (R <= 2) return;
+        c.save();
+        c.beginPath(); c.arc(fx.cx, fx.cy, R, 0, TAU); c.clip();
+        c.globalCompositeOperation = 'saturation'; c.fillStyle = 'hsl(0,0%,50%)'; c.fillRect(fx.cx - R, fx.cy - R, R * 2, R * 2);   // nền xám (giữ nét cũ)
+        c.globalCompositeOperation = 'source-over'; c.globalAlpha = fade;
+        const g = c.createRadialGradient(fx.cx, fx.cy, 0, fx.cx, fx.cy, Math.max(R, 30));                                              // lớp màu nhiều tầng: xanh đậm -> neon
+        g.addColorStop(0, 'rgba(190,255,215,.30)'); g.addColorStop(.25, 'rgba(34,197,94,.20)'); g.addColorStop(.7, 'rgba(6,78,59,.26)'); g.addColorStop(1, 'rgba(2,44,34,.34)');
+        c.fillStyle = g; c.fillRect(fx.cx - R, fx.cy - R, R * 2, R * 2);
+        c.save(); c.globalAlpha = fade * 0.07; c.strokeStyle = '#d9ffe6'; c.lineWidth = 3;                                              // tia sáng xoay
+        for (let i = 0; i < 14; i++) { const an = i * TAU / 14 + t * 0.12; c.beginPath(); c.moveTo(fx.cx, fx.cy); c.lineTo(fx.cx + Math.cos(an) * R, fx.cy + Math.sin(an) * R); c.stroke(); }
+        c.restore();
+        c.save(); c.strokeStyle = '#4ade80'; c.lineWidth = 3;                                                                          // sóng thời gian lan ra
+        for (let i = 0; i < 4; i++) { const u = ((t * 0.35 + i / 4) % 1), rr2 = u * Math.min(R, Rmax * 0.8); c.globalAlpha = fade * 0.22 * (1 - u); c.beginPath(); c.arc(fx.cx, fx.cy, rr2, 0, TAU); c.stroke(); }
+        c.restore();
+        c.globalAlpha = fade;
+        const order = fx.clocks.slice().sort((a, b) => b.dep - a.dep);                                                                  // xa -> gần
+        order.forEach(k => {
+            const d = Math.hypot(k.x - fx.cx, k.y - fx.cy), appear = easeOut7((R - d) / 140);
+            if (appear > 0.01) drawClock7(c, k, null, t, appear);
+        });
+        c.fillStyle = '#c8ffdc';                                                                                                         // hạt năng lượng xanh
+        const zoom = camera.zoom || 1, VW = width / zoom, VH = height / zoom;
+        for (let i = 0; i < 46; i++) {
+            const sp = 14 + h7(i) * 30, px = camera.x - VW / 2 + ((h7(i + 90) * VW + Math.sin(t + i) * 14) % VW + VW) % VW, py = camera.y + VH / 2 - ((t * sp + h7(i + 20) * VH) % VH);
+            c.globalAlpha = fade * (0.25 + 0.5 * h7(i + 5)) * (0.6 + 0.4 * Math.sin(t * 3 + i)); c.beginPath(); c.arc(px, py, 1.3 + h7(i + 33) * 2.2, 0, TAU); c.fill();
+        }
+        c.restore();
+    };
+    function drawTimeStopFront7(c) {
+        const t = nowMs() / 1000;
+        [player, bot].forEach(s => {                                                                                                   // vòng nhỏ hình thành ở bàn tay ngay khi đưa tay ra
+            if (s && s.state === 'cast' && s.castType === 'timestop' && !timeStop && s.castTimer >= 6) {
+                const h = tsHand7(s), u = clamp((s.castTimer - 6) / 4, 0, 1);
+                c.save(); c.globalCompositeOperation = 'lighter'; c.strokeStyle = '#39ff14'; c.lineWidth = 2.5; c.shadowColor = '#39ff14'; c.shadowBlur = 14;
+                c.beginPath(); c.arc(h.x, h.y, 4 + 6 * u, 0, TAU); c.stroke(); c.restore();
+            }
+        });
+        const S = tsFx7(); if (!S) return;
+        const { fx, age, R, Rmax, fade } = S;
+        c.save();
+        const zoom = camera.zoom || 1;
+        if (R < Rmax * 1.02) {                                                                                                         // mép vòng năng lượng đang mở rộng
+            const al = fade * (age < 4 ? age / 4 : 1);
+            c.globalCompositeOperation = 'lighter';
+            c.strokeStyle = 'rgba(22,163,74,.18)'; c.lineWidth = Math.min(40, 12 + R * 0.05); c.beginPath(); c.arc(fx.cx, fx.cy, R, 0, TAU); c.globalAlpha = al; c.stroke();
+            c.strokeStyle = '#39ff14'; c.lineWidth = Math.max(3, Math.min(9, R * 0.03)); c.shadowColor = '#39ff14'; c.shadowBlur = 20; c.stroke();
+            c.shadowBlur = 0; c.strokeStyle = '#f0fff4'; c.lineWidth = 2; c.stroke();
+            c.strokeStyle = '#86efac'; c.lineWidth = 2;
+            const n = Math.min(64, Math.max(10, Math.floor(R / 6)));                                                                   // vạch số đồng hồ chạy quanh vòng
+            c.beginPath();
+            for (let i = 0; i < n; i++) { const an = i * TAU / n + t * 0.8, l = i % 5 === 0 ? 14 : 7; c.moveTo(fx.cx + Math.cos(an) * (R - 6), fx.cy + Math.sin(an) * (R - 6)); c.lineTo(fx.cx + Math.cos(an) * (R - 6 - l), fx.cy + Math.sin(an) * (R - 6 - l)); }
+            c.stroke();
+            if (R < 260) {                                                                                                             // vòng còn nhỏ: dải năng lượng xoắn + hạt sáng quanh bàn tay
+                c.strokeStyle = '#b6ffc8'; c.lineWidth = 2.5;
+                for (let k = 0; k < 3; k++) { c.beginPath(); c.arc(fx.cx, fx.cy, R * (0.55 + 0.12 * k), t * (2 + k) + k * 2, t * (2 + k) + k * 2 + 1.8); c.stroke(); }
+                for (let i = 0; i < 12; i++) { const an = t * 3 + i * TAU / 12, rr2 = R * (0.4 + 0.75 * h7(i + age * 0.05)); c.fillStyle = '#ccffdd'; c.beginPath(); c.arc(fx.cx + Math.cos(an) * rr2, fx.cy + Math.sin(an) * rr2, 2, 0, TAU); c.fill(); }
+                const gl = c.createRadialGradient(fx.cx, fx.cy, 0, fx.cx, fx.cy, Math.max(20, R * 0.9));
+                gl.addColorStop(0, 'rgba(255,255,255,.7)'); gl.addColorStop(.4, 'rgba(120,255,150,.35)'); gl.addColorStop(1, 'rgba(34,197,94,0)');
+                c.fillStyle = gl; c.beginPath(); c.arc(fx.cx, fx.cy, Math.max(20, R * 0.9), 0, TAU); c.fill();
+            }
+        }
+        c.globalCompositeOperation = 'source-over'; c.shadowBlur = 0;
+        const vg = c.createRadialGradient(camera.x, camera.y, Math.max(width, height) / zoom * 0.28, camera.x, camera.y, Math.max(width, height) / zoom * 0.78);   // viền tối xanh nhẹ ở mép màn hình
+        vg.addColorStop(0, 'rgba(0,60,30,0)'); vg.addColorStop(1, 'rgba(0,70,35,' + (0.26 * fade * ease7(age / 40)) + ')');
+        c.globalAlpha = 1; c.fillStyle = vg; c.fillRect(camera.x - width / zoom, camera.y - height / zoom, width / zoom * 2, height / zoom * 2);
+        c.restore();
+    }
+
+    // ------------------------------------------------------------------
+    // 3. SPACE · QUYỂN SÁCH PHÉP THUẬT (cổ, vàng kem + nâu, ánh cyan, hạt phép bay lên)
+    // ------------------------------------------------------------------
+    function drawMagicBook7(c, x, y, facing, sx, sy, pose) {
+        const t = nowMs() / 1000;
+        c.save(); c.translate(x, y); c.scale(facing * sx, sy);
+        c.translate(pose.lHandX - 2, pose.lHandY - 9); c.rotate(-0.1); c.scale(1.12, 1.12);
+        c.lineJoin = 'round';
+        c.fillStyle = '#5a3416'; c.strokeStyle = '#2d1708'; c.lineWidth = 1.6;                                                       // bìa nâu
+        c.beginPath(); c.moveTo(-22, 3); c.lineTo(0, 7); c.lineTo(0, 15); c.lineTo(-23, 10); c.closePath(); c.fill(); c.stroke();
+        c.beginPath(); c.moveTo(22, 3); c.lineTo(0, 7); c.lineTo(0, 15); c.lineTo(23, 10); c.closePath(); c.fill(); c.stroke();
+        c.strokeStyle = '#c99a3b'; c.lineWidth = 1; c.beginPath(); c.moveTo(-20, 5.4); c.lineTo(-2, 8.6); c.moveTo(20, 5.4); c.lineTo(2, 8.6); c.stroke();   // viền vàng
+        for (let i = 3; i >= 0; i--) {                                                                                               // nhiều lớp giấy cổ
+            const o = i * 1.1, col = i % 2 ? '#e8d196' : '#f5e6b8';
+            c.fillStyle = col; c.strokeStyle = '#a97f3a'; c.lineWidth = 0.9;
+            c.beginPath(); c.moveTo(-20 + i * 0.6, -8 + o); c.quadraticCurveTo(-10, -12 + o, -0.5, -5 + o); c.lineTo(-0.5, 5 + o); c.quadraticCurveTo(-10, 0 + o, -21 + i * 0.6, 2 + o); c.closePath(); c.fill(); c.stroke();
+            c.beginPath(); c.moveTo(20 - i * 0.6, -8 + o); c.quadraticCurveTo(10, -12 + o, 0.5, -5 + o); c.lineTo(0.5, 5 + o); c.quadraticCurveTo(10, 0 + o, 21 - i * 0.6, 2 + o); c.closePath(); c.fill(); c.stroke();
+        }
+        c.strokeStyle = 'rgba(110,70,25,.55)'; c.lineWidth = 0.8; c.beginPath();                                                      // dòng chữ cổ
+        for (let k = 0; k < 4; k++) { c.moveTo(-17, -4 + k * 2.6 + 0.4 * k); c.lineTo(-5, -5.6 + k * 2.6 + 0.4 * k); c.moveTo(5, -5.6 + k * 2.6 + 0.4 * k); c.lineTo(17, -4 + k * 2.6 + 0.4 * k); }
+        c.stroke();
+        c.strokeStyle = '#6b4116'; c.lineWidth = 1.4; c.beginPath(); c.moveTo(0, -5); c.lineTo(0, 7); c.stroke();                      // gáy sách
+        c.globalCompositeOperation = 'lighter';                                                                                      // ánh sáng xanh cyan ở giữa
+        const pulse = 0.85 + 0.15 * Math.sin(t * 5);
+        const g = c.createRadialGradient(0, -3, 0, 0, -3, 26 * pulse); g.addColorStop(0, 'rgba(200,255,255,.95)'); g.addColorStop(.35, 'rgba(34,211,238,.6)'); g.addColorStop(1, 'rgba(34,211,238,0)');
+        c.fillStyle = g; c.beginPath(); c.arc(0, -3, 26 * pulse, 0, TAU); c.fill();
+        const bm = c.createLinearGradient(0, -3, 0, -52); bm.addColorStop(0, 'rgba(103,232,249,.5)'); bm.addColorStop(1, 'rgba(103,232,249,0)');
+        c.fillStyle = bm; c.beginPath(); c.moveTo(-6, -3); c.lineTo(6, -3); c.lineTo(11, -52); c.lineTo(-11, -52); c.closePath(); c.fill();
+        for (let i = 0; i < 9; i++) {                                                                                                // hạt phép bay lên
+            const u = (t * 0.55 + i / 9) % 1, px = Math.sin(i * 5.3 + t * 2) * (4 + 9 * u), py = -4 - u * 50;
+            c.globalAlpha = (1 - u) * 0.95; c.fillStyle = i % 2 ? '#a5f3fc' : '#ffffff'; c.beginPath(); c.arc(px, py, 1.1 + (1 - u) * 1.4, 0, TAU); c.fill();
+        }
+        c.restore();
+    }
+
+    // ------------------------------------------------------------------
+    // 4. SPACE · TIA PHÉP THUẬT TÍM NEON (dải xoắn, lõi sáng, hạt tím, mờ dần ở rìa)
+    // ------------------------------------------------------------------
+    const shotPrev7 = new Set(), shotFade7 = [];
+    function drawShot7(c, p, alpha, t) {
+        const L = Math.min(230, 60 + p.travel), hh = 24;
+        c.save(); c.translate(p.x, p.y); c.scale(p.dir, 1); c.globalAlpha = alpha;
+        const og = c.createRadialGradient(0, 0, 2, 0, 0, 52);                                                                          // quầng sáng tím
+        og.addColorStop(0, 'rgba(240,200,255,.8)'); og.addColorStop(.4, 'rgba(168,85,247,.4)'); og.addColorStop(1, 'rgba(126,34,206,0)');
+        c.globalCompositeOperation = 'lighter'; c.fillStyle = og; c.beginPath(); c.arc(0, 0, 52, 0, TAU); c.fill();
+        const tg = c.createLinearGradient(0, 0, -L, 0); tg.addColorStop(0, 'rgba(245,208,254,1)'); tg.addColorStop(.35, 'rgba(192,38,211,.8)'); tg.addColorStop(1, 'rgba(88,28,135,0)');
+        c.fillStyle = tg; c.beginPath(); c.moveTo(10, 0); c.quadraticCurveTo(0, -hh * 1.1, -L * 0.5, -hh * 0.55); c.lineTo(-L, 0); c.lineTo(-L * 0.5, hh * 0.55); c.quadraticCurveTo(0, hh * 1.1, 10, 0); c.fill();   // thân dày có chiều sâu
+        c.lineCap = 'round'; c.lineJoin = 'round';
+        const rib = (ph, amp, fr, w, col, blur) => {                                                                                     // dải năng lượng xoắn & uốn lượn
+            c.beginPath();
+            for (let i = 0; i <= 26; i++) { const u = i / 26, x = -u * L, y = Math.sin(u * fr + t * 14 + ph) * amp * (0.35 + 0.65 * Math.sin(Math.min(1, u * 1.3) * Math.PI * 0.5 + 0.2)) * (1 - u * 0.5); i ? c.lineTo(x, y) : c.moveTo(x, y); }
+            const gg = c.createLinearGradient(0, 0, -L, 0); gg.addColorStop(0, col); gg.addColorStop(1, 'rgba(168,85,247,0)');
+            c.strokeStyle = gg; c.lineWidth = w; c.shadowColor = '#c026d3'; c.shadowBlur = blur; c.stroke(); c.shadowBlur = 0;
+        };
+        rib(0, 24, 9, 10, 'rgba(216,150,255,.9)', 12); rib(2.1, 24, 9, 8, 'rgba(232,121,249,.9)', 12); rib(4.2, 19, 11, 7, 'rgba(167,139,250,.9)', 10);
+        for (let k = 0; k < 5; k++) rib(k * 1.3 + 0.7, 13 + k * 3, 13 + k, 1.2, 'rgba(250,232,255,.95)', 0);                              // nhiều đường mảnh đan xen
+        c.strokeStyle = '#ffffff'; c.lineWidth = 3.5; c.shadowColor = '#e9d5ff'; c.shadowBlur = 14; c.beginPath(); c.moveTo(8, 0); c.lineTo(-L * 0.7, 0); c.stroke(); c.shadowBlur = 0;   // lõi trắng tím
+        const hg = c.createRadialGradient(6, 0, 0, 6, 0, 22); hg.addColorStop(0, '#fff'); hg.addColorStop(.5, 'rgba(216,180,254,.9)'); hg.addColorStop(1, 'rgba(168,85,247,0)');
+        c.fillStyle = hg; c.beginPath(); c.arc(6, 0, 22, 0, TAU); c.fill();
+        const fr = Math.floor(t * 20);
+        for (let i = 0; i < 14; i++) { const u = h7(i * 3.1 + fr * 0.2), px = -u * L, py = (h7(i * 7.7 + fr * 0.13) - 0.5) * 46 * (0.4 + u); c.globalAlpha = alpha * (1 - u) * 0.9; c.fillStyle = i % 2 ? '#f0abfc' : '#ddd6fe'; c.beginPath(); c.arc(px, py, 1 + h7(i) * 2, 0, TAU); c.fill(); }   // hạt sáng tím
+        c.restore();
+    }
+
+    // ------------------------------------------------------------------
+    // 5. SPACE · U: KHE NỨT KHÔNG GIAN (gãy khúc, lõi trắng, tím neon, nền vũ trụ, tia sáng, sao & bụi)
+    // ------------------------------------------------------------------
+    function drawRift7(c, r, t) {
+        const al = Math.min(1, r.age / 8) * Math.min(1, Math.max(0, r.life) / 14 + (r.act ? 1 : 0)), open = ease7(r.age / 16);
+        if (al <= 0.01) return;
+        const N = 12, H = 150 * (0.2 + 0.8 * open), shake = r.act ? 3 : 1;
+        const cen = [], lw = [], rw = [];
+        for (let i = 0; i <= N; i++) {
+            const u = i / N, y = -H + u * 2 * H, prof = Math.pow(Math.sin(Math.PI * u), 0.7);
+            const jx = (h7(r.seed + i * 3.7) - 0.5) * 48 + Math.sin(t * 9 + i) * shake;
+            const wd = (17 + h7(r.seed + i * 1.9) * 30) * prof * open + 1;
+            cen.push([jx, y]); lw.push([jx - wd - (h7(r.seed + i * 5.3) * 5), y]); rw.push([jx + wd + (h7(r.seed + i * 8.1) * 5), y]);
+        }
+        const poly = () => { c.beginPath(); lw.forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])); for (let i = N; i >= 0; i--) c.lineTo(rw[i][0], rw[i][1]); c.closePath(); };
+        c.save(); c.translate(r.x, r.y - 120); c.globalAlpha = al; c.lineJoin = 'round'; c.lineCap = 'round';
+        const halo = c.createRadialGradient(0, 0, 10, 0, 0, 200); halo.addColorStop(0, 'rgba(147,51,234,.5)'); halo.addColorStop(.5, 'rgba(76,29,149,.3)'); halo.addColorStop(1, 'rgba(46,16,101,0)');
+        c.fillStyle = halo; c.beginPath(); c.ellipse(0, 0, 120, 200, 0, 0, TAU); c.fill();
+        c.fillStyle = '#2e1065'; c.strokeStyle = '#c026d3'; c.lineWidth = 2.5; c.shadowColor = '#a855f7'; c.shadowBlur = 26;               // mép không gian bị xé toạc
+        c.save(); c.translate(-9, 0); poly(); c.fill(); c.restore(); c.save(); c.translate(9, 0); poly(); c.fill(); c.restore();
+        poly(); c.stroke(); c.shadowBlur = 0;
+        c.save(); poly(); c.clip();                                                                                                      // bên trong: vũ trụ sâu thẳm
+        const sp = c.createLinearGradient(0, -H, 0, H); sp.addColorStop(0, '#07021a'); sp.addColorStop(.5, '#1a0b45'); sp.addColorStop(1, '#05010f');
+        c.fillStyle = sp; c.fillRect(-90, -H - 10, 180, 2 * H + 20);
+        for (let k = 0; k < 3; k++) { const ng = c.createRadialGradient(Math.sin(k * 2 + r.seed) * 14, (k - 1) * 70, 0, Math.sin(k * 2 + r.seed) * 14, (k - 1) * 70, 50); ng.addColorStop(0, k % 2 ? 'rgba(59,130,246,.5)' : 'rgba(192,38,211,.55)'); ng.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = ng; c.fillRect(-60, (k - 1) * 70 - 55, 120, 110); }
+        for (let i = 0; i < 18; i++) { c.globalAlpha = al * (0.4 + 0.6 * Math.abs(Math.sin(t * 2 + i))); c.fillStyle = '#fff'; c.beginPath(); c.arc((h7(i + r.seed) - 0.5) * 50, (h7(i * 2 + r.seed) - 0.5) * 2 * H, 0.8 + h7(i) * 1.2, 0, TAU); c.fill(); }
+        c.globalAlpha = al; c.restore();
+        c.globalCompositeOperation = 'lighter';                                                                                           // lõi trắng cực mạnh
+        c.strokeStyle = 'rgba(216,180,254,.8)'; c.lineWidth = 12; c.shadowColor = '#e9d5ff'; c.shadowBlur = 34;
+        c.beginPath(); cen.forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])); c.stroke();
+        c.strokeStyle = '#ffffff'; c.lineWidth = 5; c.shadowBlur = 20; c.stroke(); c.shadowBlur = 0;
+        c.lineWidth = 2;                                                                                                                 // tia sáng trắng tím tỏa ra
+        for (let k = 0; k < 10; k++) {
+            const b = cen[1 + Math.floor(h7(k + r.seed) * (N - 1))], an = (k % 2 ? 0 : Math.PI) + (h7(k * 2 + r.seed) - 0.5) * 1.1, len = (45 + h7(k * 3 + r.seed) * 90) * (0.7 + 0.3 * Math.sin(t * 8 + k)) * open;
+            const rg = c.createLinearGradient(b[0], b[1], b[0] + Math.cos(an) * len, b[1] + Math.sin(an) * len); rg.addColorStop(0, 'rgba(255,255,255,.9)'); rg.addColorStop(1, 'rgba(168,85,247,0)');
+            c.strokeStyle = rg; c.beginPath(); c.moveTo(b[0], b[1]); c.lineTo(b[0] + Math.cos(an) * len * 0.5 + (h7(k + t * 4) - 0.5) * 8, b[1] + Math.sin(an) * len * 0.5 + (h7(k + 9 + t * 4) - 0.5) * 10); c.lineTo(b[0] + Math.cos(an) * len, b[1] + Math.sin(an) * len); c.stroke();
+        }
+        for (let i = 0; i < 22; i++) {                                                                                                   // sao và bụi vũ trụ quanh khe nứt
+            const u = (t * 0.3 + h7(i * 4.1)) % 1, side = i % 2 ? 1 : -1, px = side * (12 + u * 95), py = (h7(i * 2.7 + r.seed) - 0.5) * 2 * H * 0.9;
+            c.globalAlpha = al * (1 - u) * 0.9; c.fillStyle = i % 3 ? '#e9d5ff' : '#93c5fd'; c.beginPath(); c.arc(px, py, 0.8 + h7(i) * 1.8, 0, TAU); c.fill();
+        }
+        c.restore();
+    }
+
+    // ------------------------------------------------------------------
+    // 6. SPACE · I: HỐ ĐEN (lõi đen, vòng sáng trắng tím nhiều lớp, vũ trụ tím đen, sao, bụi)
+    // ------------------------------------------------------------------
+    function drawHole7(c, h, t) {
+        const a = Math.min(1, h.t / 15) * Math.min(1, (150 - h.t) / 20); if (a <= 0) return;
+        const sc = 0.45 + 0.55 * easeOut7(h.t / 20);
+        c.save(); c.translate(h.x, h.y); c.scale(sc, sc * 0.92); c.globalAlpha = a;
+        const cosmos = c.createRadialGradient(0, 0, 40, 0, 0, 250); cosmos.addColorStop(0, 'rgba(88,28,135,.85)'); cosmos.addColorStop(.5, 'rgba(40,12,80,.6)'); cosmos.addColorStop(1, 'rgba(10,4,25,0)');
+        c.fillStyle = cosmos; c.beginPath(); c.arc(0, 0, 250, 0, TAU); c.fill();
+        c.globalCompositeOperation = 'lighter';
+        const halo = c.createRadialGradient(0, 0, 44, 0, 0, 150);                                                                         // các lớp ánh sáng độ mờ khác nhau
+        halo.addColorStop(0, 'rgba(255,245,255,.95)'); halo.addColorStop(.12, 'rgba(216,180,254,.7)'); halo.addColorStop(.4, 'rgba(147,51,234,.35)'); halo.addColorStop(1, 'rgba(76,29,149,0)');
+        c.fillStyle = halo; c.beginPath(); c.arc(0, 0, 150, 0, TAU); c.fill();
+        for (let i = 0; i < 6; i++) {
+            const rad = 58 + i * 20, sp = (i % 2 ? -1 : 1) * (0.5 + i * 0.12);
+            c.strokeStyle = i % 2 ? 'rgba(196,181,253,' + (0.5 - i * 0.05) + ')' : 'rgba(255,255,255,' + (0.55 - i * 0.06) + ')'; c.lineWidth = 6 - i * 0.7;
+            c.beginPath(); c.arc(0, 0, rad + Math.sin(t * 2 + i) * 2, t * sp + i, t * sp + i + 3.6 - i * 0.2); c.stroke();
+        }
+        c.strokeStyle = '#f5f3ff'; c.lineWidth = 5; c.shadowColor = '#c4b5fd'; c.shadowBlur = 24; c.beginPath(); c.arc(0, 0, 48, 0, TAU); c.stroke(); c.shadowBlur = 0;   // vòng sáng trắng tím
+        for (let i = 0; i < 34; i++) {                                                                                                    // sao & bụi bị hút vào
+            const ph = (t * 0.5 + h7(i * 3.3)) % 1, an = h7(i) * TAU + ph * 2.4, q = 230 * (1 - ph) + 50;
+            c.globalAlpha = a * Math.min(1, ph * 4) * (1 - ph * 0.5); c.fillStyle = i % 3 ? '#ede9fe' : '#a5b4fc'; c.beginPath(); c.arc(Math.cos(an) * q, Math.sin(an) * q, 0.9 + h7(i + 7) * 1.8, 0, TAU); c.fill();
+        }
+        c.globalCompositeOperation = 'source-over'; c.globalAlpha = a;
+        c.fillStyle = '#000'; c.beginPath(); c.arc(0, 0, 44, 0, TAU); c.fill();                                                           // lõi đen tuyệt đối
+        c.restore();
+    }
+
+    // ------------------------------------------------------------------
+    // 7. SPACE · I: THIÊN THẠCH (lõi vàng cam, lớp lửa cam đỏ, đuôi lửa dài, tia lửa, nổ khi chạm)
+    // ------------------------------------------------------------------
+    const boom7 = [];
+    function tf7MeteorBoom(x, y) { boom7.push({ x, y: y - 40, t: 0 }); }
+    function drawMeteor7(c, m, t) {
+        const f = (p) => ({ x: m.x0 + (m.tx - m.x0) * p, y: m.y0 + (m.ty - 60 - m.y0) * p * p });
+        const p = m.t / m.dur, a = f(p), b = f(Math.max(0, p - 0.06)), ang = Math.atan2(a.y - b.y, a.x - b.x);
+        c.save(); c.strokeStyle = 'rgba(251,146,60,.8)'; c.lineWidth = 3; c.beginPath(); c.ellipse(m.tx, m.ty, 70 + 50 * (1 - p), 16 + 10 * (1 - p), 0, 0, TAU); c.stroke(); c.restore();   // vòng báo điểm rơi (giữ)
+        c.save(); c.translate(a.x, a.y); c.rotate(ang);                                                                                  // +x = hướng bay, đuôi ở -x
+        const Lt = 400, fl = Math.sin(t * 40 + m.k) * 7;
+        c.globalCompositeOperation = 'lighter';
+        const layer = (hgt, c0, c1, c2) => {
+            const g = c.createLinearGradient(0, 0, -Lt, 0); g.addColorStop(0, c0); g.addColorStop(.45, c1); g.addColorStop(1, c2);
+            c.fillStyle = g; c.beginPath(); c.moveTo(0, -hgt); c.quadraticCurveTo(-Lt * 0.5, -hgt * 1.15 + fl, -Lt, 0); c.quadraticCurveTo(-Lt * 0.5, hgt * 1.15 - fl, 0, hgt); c.fill();
+        };
+        layer(84, 'rgba(220,38,38,.75)', 'rgba(185,28,28,.4)', 'rgba(127,29,29,0)');                                                      // lửa đỏ ngoài
+        layer(60, 'rgba(249,115,22,.85)', 'rgba(234,88,12,.5)', 'rgba(194,65,12,0)');                                                      // cam
+        layer(36, 'rgba(253,224,71,.95)', 'rgba(251,191,36,.6)', 'rgba(245,158,11,0)');                                                    // vàng
+        c.lineCap = 'round';
+        for (let i = 0; i < 9; i++) {                                                                                                      // vệt lửa nhỏ
+            const yy = (h7(i * 2.1) - 0.5) * 110, ln = 120 + h7(i * 4.7) * 240 + Math.sin(t * 25 + i) * 20;
+            const g = c.createLinearGradient(-10, 0, -ln, 0); g.addColorStop(0, 'rgba(255,230,120,.9)'); g.addColorStop(1, 'rgba(239,68,68,0)');
+            c.strokeStyle = g; c.lineWidth = 2 + h7(i) * 3; c.beginPath(); c.moveTo(-20, yy * 0.6); c.lineTo(-ln, yy); c.stroke();
+        }
+        for (let i = 0; i < 22; i++) {                                                                                                     // hạt lửa: nhỏ dần + mờ dần khi bay
+            const u = ((t * 1.8 + h7(i * 1.7)) % 1), px = -30 - u * Lt * 0.9, py = Math.sin(i * 12.9 + u * 6) * (14 + u * 50);
+            c.globalAlpha = 1 - u; c.fillStyle = u < 0.4 ? '#fde047' : (u < 0.7 ? '#fb923c' : '#ef4444'); c.beginPath(); c.arc(px, py, 6 * (1 - u) + 1, 0, TAU); c.fill();
+        }
+        c.globalAlpha = 1;
+        const hg = c.createRadialGradient(0, 0, 8, 0, 0, 92);                                                                              // đầu sáng nổi bật
+        hg.addColorStop(0, 'rgba(255,255,230,1)'); hg.addColorStop(.3, 'rgba(253,224,71,.9)'); hg.addColorStop(.65, 'rgba(249,115,22,.5)'); hg.addColorStop(1, 'rgba(220,38,38,0)');
+        c.fillStyle = hg; c.beginPath(); c.arc(0, 0, 92, 0, TAU); c.fill();
+        c.globalCompositeOperation = 'source-over';
+        c.save(); c.rotate(t * 3 + m.k); c.fillStyle = (() => { const g = c.createRadialGradient(-8, -8, 4, 0, 0, 52); g.addColorStop(0, '#fffbe0'); g.addColorStop(.35, '#fde047'); g.addColorStop(.75, '#f97316'); g.addColorStop(1, '#b91c1c'); return g; })();
+        c.shadowColor = '#fb923c'; c.shadowBlur = 36; c.beginPath();
+        for (let i = 0; i < 11; i++) { const an = i * TAU / 11, rd = 46 + h7(i * 3.3 + m.k) * 12; i ? c.lineTo(Math.cos(an) * rd, Math.sin(an) * rd) : c.moveTo(Math.cos(an) * rd, Math.sin(an) * rd); }
+        c.closePath(); c.fill(); c.shadowBlur = 0; c.restore();
+        c.restore();
+    }
+    function drawBoom7(c) {
+        for (let i = boom7.length - 1; i >= 0; i--) {
+            const b = boom7[i]; b.t++;
+            const u = b.t / 30; if (u >= 1) { boom7.splice(i, 1); continue; }
+            c.save(); c.translate(b.x, b.y); c.globalCompositeOperation = 'lighter';
+            const R = 40 + 160 * easeOut7(u);
+            const g = c.createRadialGradient(0, 0, 0, 0, 0, R); g.addColorStop(0, 'rgba(255,255,220,' + (1 - u) + ')'); g.addColorStop(.3, 'rgba(253,224,71,' + (0.9 * (1 - u)) + ')'); g.addColorStop(.6, 'rgba(249,115,22,' + (0.7 * (1 - u)) + ')'); g.addColorStop(1, 'rgba(220,38,38,0)');
+            c.fillStyle = g; c.beginPath(); c.arc(0, 0, R, 0, TAU); c.fill();
+            c.strokeStyle = 'rgba(239,68,68,' + (0.8 * (1 - u)) + ')'; c.lineWidth = 8 * (1 - u) + 1; c.beginPath(); c.arc(0, 0, R * 1.15, 0, TAU); c.stroke();
+            for (let k = 0; k < 18; k++) { const an = k * TAU / 18 + h7(k) , d = R * (0.6 + h7(k + 3)) * 1.1; c.fillStyle = k % 2 ? '#fde047' : '#fb923c'; c.globalAlpha = 1 - u; c.beginPath(); c.arc(Math.cos(an) * d, Math.sin(an) * d + u * u * 60, 4 * (1 - u) + 1, 0, TAU); c.fill(); }
+            c.restore();
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 8. Gắn vào vòng vẽ
+    // ------------------------------------------------------------------
+    {
+        const _dse7 = drawSkillEffects;
+        drawSkillEffects = function (c) {
+            _dse7.apply(this, arguments);
+            if (!TF7.newFx) return;
+            const t = nowMs() / 1000;
+            spHoles.forEach(h => drawHole7(c, h, t));
+            spRifts.forEach(r => drawRift7(c, r, t));
+            spMeteors.forEach(m => drawMeteor7(c, m, t));
+            drawBoom7(c);
+            const cur = new Set(spaceShots42);                                                                                          // tia hết hạn thì mờ dần
+            shotPrev7.forEach(s => { if (!cur.has(s)) shotFade7.push({ x: s.x, y: s.y, dir: s.dir, travel: s.travel, life: 0 }); });
+            shotPrev7.clear(); cur.forEach(s => shotPrev7.add(s));
+            spaceShots42.forEach(s => drawShot7(c, s, 1, t));
+            for (let i = shotFade7.length - 1; i >= 0; i--) { const s = shotFade7[i]; s.life++; if (s.life > 10) { shotFade7.splice(i, 1); continue; } s.x += s.dir * 6; drawShot7(c, s, 1 - s.life / 10, t); }
+            drawTimeStopFront7(c);
+        };
+        const _clr7 = clearSpecials;
+        clearSpecials = function () { _clr7.apply(this, arguments); boom7.length = 0; shotFade7.length = 0; shotPrev7.clear(); if (timeStop) timeStop.fx7 = null; };
+    }
+    window.drawMagicBook7 = drawMagicBook7; window.tf7MeteorBoom = tf7MeteorBoom;   // cho code cũ (phạm vi khác) gọi
+    console.info('[UPD7] Time Control + Time Stop FX + Space models loaded.');
 
 })();
 
@@ -9580,7 +9991,7 @@
             // ------------------------------------------------------------------
             // 2. SPACE · ĐÁNH THƯỜNG: tia trúng => Stun 0,1 giây
             // ------------------------------------------------------------------
-            const SPACE_STUN_FRAMES8 = 6;        // 0,1 giây ở 60 khung/giây
+            const SPACE_STUN_FRAMES8 = 30;       // [UPD11] 0,5 giây ở 60 khung/giây (bản UPD10: 60 = 1s; UPD9: 90 = 1,5s; UPD7: 12 = 0,2s; bản đầu: 6 = 0,1s)
             // Stun áp dụng ở khung ngay sau va chạm (để đòn cuối kết liễu không bị kẹt trong stun) - đòn trừ máu của bản cũ vẫn chạy nguyên vẹn
             const _update8 = SP.update;
             SP.update = function () {
@@ -9592,9 +10003,15 @@
                         this.freezeFor(SPACE_STUN_FRAMES8, 'stun', ps.owner);
                         if (this.frozen && this.frozen.kind === 'stun') {
                             this._stunSave8 = sv;
-                            spawnFloatingText(this.x, this.y - 168, 'STUN 0,1s', '#7c3aed', 0.95);
+                            spawnFloatingText(this.x, this.y - 168, 'STUN 0,5s', '#7c3aed', 0.95);
                             spawnHitSparks(this.x, this.y - 100, '#c4b5fd', false);
                         }
+                    } else if (this.hp > 0 && this.frozen && this.frozen.kind === 'stun' && this.frozen.owner === ps.owner) {
+                        // [UPD9] Đang bị stun bởi chính Space mà bị tia đánh thường trúng thêm => LÀM MỚI (đặt lại, không cộng dồn) về 1,5 giây.
+                        // Dùng đúng bộ đếm sẵn có (frozen.left / frozen.total) => hiệu ứng hình ảnh stun và khóa di chuyển luôn đồng bộ, không có bộ đếm song song.
+                        this.frozen.left = SPACE_STUN_FRAMES8; this.frozen.total = SPACE_STUN_FRAMES8; this.frozen.flash = 6;
+                        spawnFloatingText(this.x, this.y - 168, 'STUN 0,5s', '#7c3aed', 0.95);
+                        spawnHitSparks(this.x, this.y - 100, '#c4b5fd', false);
                     }
                 }
                 return _update8.apply(this, arguments);
@@ -9739,7 +10156,7 @@
             }
 
             // ---------- AI quái: chỉ "bấm phím" như người chơi, nhịp theo khung hình của game ----------
-            const REACH_BY_CHAR = { space: 380 };
+            const REACH_BY_CHAR = { space: 570 };   // [UPD7] x6 (95*6)
             const skillReady = (m, id) => {
                 const now = nowMs();
                 if (isG(m)) { const key = ({ KeyU: 'slash', KeyI: 'hac' })[id]; return !!key && now >= gs(m).cd[key]; }
@@ -11703,6 +12120,426 @@
             }
             window.__STRENGTH65 = { legacy: LEGACY, rocks: rocks65, cracks: cracks65, KB_DIST, R_RANGE };   // (để kiểm tra / gỡ lỗi)
             console.info('[UPD6.5] Strength: I Nham Tảng Kích + O Địa Thiên Phá loaded.');
+        })();
+
+
+        // =====================================================================
+        // [UPD6.6 APPEND-ONLY PATCH] ENERGY: U (Energy Blast) làm lại · I (Energy Beam) · O (Spirit Bomb)
+        //  - Chỉ THÊM code mới, bọc (wrap) hàm cũ; không xoá / sửa dòng cũ nào.
+        //  - Giữ nguyên cooldown (U 10s · I 15s · O 30s), sát thương/tầm của I và O, các nhân vật khác.
+        // =====================================================================
+        (function energyUPD66() {
+            const lerpN = (a, b, t) => a + (b - a) * t;
+            const ease = (p) => { p = clamp(p, 0, 1); return p * p * (3 - 2 * p); };
+            const R_U = () => WORLD_S() / 3;            // tầm U: 1/3 map
+            const SH_R = 24;                            // bán kính chưởng
+            const ORB_R = SH_R * 2;                     // quả cầu cuối = 2 lần chưởng
+            const KB_5 = () => (WORLD_S() / 5) / 12.5;  // vận tốc văng = đúng 1/5 map (ma sát knockdown 0.92/frame)
+            const full = (s, o) => Object.assign(s.getDefaultPose(), o);
+            const mix = (s, A, B, t) => s.lerpPose(A, B, clamp(t, 0, 1));
+            const dmgMul = (s) => (s.isBot ? BOT_SKILL_DMG : 1) * (s.skillMult || 1);
+
+            const shots = [];       // chưởng của U
+            const seqs = [];        // chuỗi U đang chạy
+            const orbs = [];        // quả cầu cuối của U
+            const locks = [];       // khống chế (stun) có kiểm soát
+            const booms = [];       // hiệu ứng nổ
+
+            // ---------- tiện ích ----------
+            function handPos(s, side) {
+                const p = s.currentPose || s.getDefaultPose(), k = side === 'r' ? 'rHand' : 'lHand';
+                return { x: s.x + s.facing * p[k + 'X'] * (s.scaleX || 1), y: s.y + p[k + 'Y'] * (s.scaleY || 1) };
+            }
+            function boom(x, y, R, life) {
+                booms.push({ x, y, R, age: 0, life: life || 36 });
+                for (let k = 0; k < 34; k++) {
+                    const a = k * TAU / 34 + Math.random() * 0.1, sp = rr(5, 17);
+                    particles.push({ type: 'spark', x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, length: rr(10, 20),
+                        color: k % 3 === 0 ? '#ffffff' : (k % 3 === 1 ? '#22d3ee' : '#3b82f6'), alpha: 1, decay: 0.035 });
+                }
+                blastRings.push({ x, y, r: 24, max: R, life: 28, maxLife: 28 });
+            }
+            function addLock(L) { L.age = 0; locks.push(L); }
+            function releaseLock(L) {
+                const t = L.target;
+                if (t && t.state === 'hitstun') t.stateTimer = Math.min(t.stateTimer || 1, 1);
+            }
+            function validTarget(o) { return !!o && o.hp > 0 && !o.frozen && o.state !== 'knockdown'; }
+
+            // ---------- U · ENERGY BLAST (làm lại hoàn toàn) ----------
+            CASTS.blast = function (s, opp) {
+                s.castTimer++;
+                const t = s.castTimer;
+                s.vx = 0;
+                let S = s._blastSeq;
+                if (t === 1 || !S || S.owner !== s || S.dead) {
+                    S = { owner: s, target: opp, f: s.facing || 1, x0: s.x, fired: 0, resolved: 0, hits: 0, phase: 1,
+                          p: 0, orbR: 0, released: false, locked: false, age: 0, cx: s.x, cy: s.y - 76, startPose: null, dead: false };
+                    s._blastSeq = S; seqs.push(S);
+                    const dx = opp ? opp.x - s.x : 1e9;
+                    if (!opp || !(opp.hp > 0) || Math.abs(dx) > R_U()) {      // ngoài tầm 1/3 map: kỹ năng tự kết thúc, không gây sát thương
+                        S.dead = true; S.phase = 3; s.endCast(); return;
+                    }
+                    s.facing = dx >= 0 ? 1 : -1; S.f = s.facing;
+                    setPrincipleBadge('Energy Blast — 4 chưởng luân phiên hai tay!', 90);
+                }
+                s.facing = S.f;
+                const tg = S.target;
+
+                if (S.phase === 1) {
+                    if (t >= 8 && (t - 8) % 12 === 0 && S.fired < 4) {
+                        const side = (S.fired % 2 === 0) ? 'r' : 'l';           // phải - trái - phải - trái
+                        const hp = handPos(s, side);
+                        shots.push({ owner: s, seq: S, x: hp.x, y: hp.y, vx: S.f * 26, age: 0, r: SH_R, done: false, idx: S.fired });
+                        S.fired++;
+                        s.scaleX = 1.1; s.scaleY = 0.94;
+                        spawnHitSparks(hp.x, hp.y, '#38bdf8', false);
+                        camera.triggerShake(2);
+                    }
+                    if (S.fired === 4 && S.resolved >= 4) {
+                        if (S.hits >= 4 && validTarget(tg) && Math.abs(tg.x - s.x) <= R_U() + 40) {
+                            S.phase = 2; S.p = 0; S.startPose = Object.assign({}, s.currentPose || s.getDefaultPose());
+                            S.locked = true;
+                            if (tg.state === 'cast' && tg.cancelCast) tg.cancelCast();
+                            addLock({ owner: s, target: tg, alive: () => !S.dead && (S.released ? orbs.some(o => o.seq === S && !o.done) : (s.castType === 'blast' && s._blastSeq === S)) });
+                            spawnFloatingText(tg.x, tg.y - 150, 'STUN!', '#0ea5e9', 1.2);
+                            setPrincipleBadge('Energy Blast — khống chế & tích quả cầu khổng lồ!', 100);
+                        } else { S.phase = 9; S.endT = t + 8; }
+                    } else if (t > 140) { S.phase = 9; S.endT = t; }
+                }
+                if (S.phase === 9 && t >= S.endT) { S.phase = 3; s.endCast(); return; }
+                if (S.phase === 2) {
+                    const p = ++S.p;
+                    S.cx = s.x + S.f * 64; S.cy = s.y - 76;
+                    if (p >= 20 && !S.released) S.orbR = 3 + (ORB_R - 3) * clamp((p - 20) / 70, 0, 1);
+                    if (S.orbR > 0 && !S.released && p % 3 === 0) {
+                        const a = Math.random() * TAU, rad = S.orbR + rr(50, 120);
+                        particles.push({ type: 'spark', x: S.cx + Math.cos(a) * rad, y: S.cy + Math.sin(a) * rad,
+                            vx: -Math.cos(a) * rr(3, 6), vy: -Math.sin(a) * rr(3, 6), length: 11, color: Math.random() > .4 ? '#a5f3fc' : '#ffffff', alpha: 1, decay: 0.05 });
+                    }
+                    if (p === 98 && !S.released) {
+                        const tx = tg.x, ty = tg.y - 70, dx = tx - S.cx, dy = ty - S.cy, d = Math.hypot(dx, dy) || 1;
+                        orbs.push({ owner: s, seq: S, target: tg, x: S.cx, y: S.cy, vx: dx / d * 20, vy: dy / d * 20, r: ORB_R, age: 0, dist: 0, done: false });
+                        S.released = true; S.orbR = 0;
+                        s.scaleX = 1.2; s.scaleY = 0.85; camera.triggerShake(8);
+                        spawnHitSparks(S.cx, S.cy, '#a5f3fc', true);
+                    }
+                    if (p >= 116) { S.phase = 3; s.endCast(); }
+                }
+            };
+
+            // ---------- cập nhật chưởng / cầu / khống chế / hiệu ứng ----------
+            function updateU66() {
+                // chuỗi
+                for (let i = seqs.length - 1; i >= 0; i--) {
+                    const S = seqs[i]; S.age++;
+                    const s = S.owner;
+                    if (S.phase < 3 && !S.dead && (s.castType !== 'blast' || s._blastSeq !== S)) { S.dead = true; S.orbR = 0; }   // bị ngắt chiêu
+                    const alive = shots.some(h => h.seq === S && !h.done) || orbs.some(o => o.seq === S && !o.done);
+                    if ((S.dead || S.phase === 3) && !alive || S.age > 700) { S.dead = true; seqs.splice(i, 1); }
+                }
+                // chưởng
+                for (let i = shots.length - 1; i >= 0; i--) {
+                    const h = shots[i], S = h.seq, s = h.owner, o = S.target;
+                    if (h.done) { shots.splice(i, 1); continue; }
+                    h.age++; h.x += h.vx;
+                    if (h.age % 2 === 0) particles.push({ type: 'spark', x: h.x - Math.sign(h.vx) * 14, y: h.y + rr(-12, 12), vx: -h.vx * 0.12, vy: rr(-1.5, 1.5), length: 9, color: '#7dd3fc', alpha: 1, decay: 0.11 });
+                    const hit = validTarget(o) && S.hits < 4 && Math.abs(h.x - o.x) < 38 && h.y > o.y - 125 && h.y < o.y + 10;
+                    if (hit) {
+                        h.done = true; S.resolved++; S.hits++;
+                        const dmg = 4 * dmgMul(s);
+                        o.takeHit(dmg, 0, 0, false, s, true);
+                        if (o.hp > 0 && o.state === 'hitstun') o.stateTimer = 12;            // stun đúng 0,2 giây
+                        spawnHitSparks(h.x, h.y, '#38bdf8', false);
+                        spawnFloatingText(o.x, o.y - 135, '-' + (Math.round(dmg * 10) / 10), '#0284c7', 1.1);
+                        hitstopFrames = 2; camera.triggerShake(4);
+                        continue;
+                    }
+                    if (Math.abs(h.x - S.x0) > R_U() || h.x < leftWall - 80 || h.x > rightWall + 80 || h.age > 160) {
+                        h.done = true; S.resolved++;
+                        spawnHitSparks(h.x, h.y, '#7dd3fc', false);
+                    }
+                }
+                // quả cầu cuối
+                for (let i = orbs.length - 1; i >= 0; i--) {
+                    const b = orbs[i], S = b.seq, s = b.owner, o = b.target;
+                    if (b.done) { orbs.splice(i, 1); continue; }
+                    b.age++; b.x += b.vx; b.y += b.vy; b.dist += Math.hypot(b.vx, b.vy);
+                    if (b.age % 2 === 0) particles.push({ type: 'spark', x: b.x + rr(-b.r, b.r), y: b.y + rr(-b.r, b.r), vx: -b.vx * 0.15, vy: -b.vy * 0.15, length: 12, color: '#bae6fd', alpha: 1, decay: 0.07 });
+                    const close = o && o.hp > 0 && Math.hypot(o.x - b.x, (o.y - 70) - b.y) < b.r + 40;
+                    if (close) {
+                        b.done = true;
+                        const dir = (o.x >= s.x) ? 1 : -1, dmg = 9 * dmgMul(s);
+                        o.takeHit(dmg, dir * KB_5(), -15, true, s, true);
+                        o.state = 'knockdown'; o.stateTimer = 52; o.grounded = false; o.vx = dir * KB_5(); o.vy = -15; o.heldBy = null;   // văng đúng 1/5 map
+                        boom(b.x, b.y, 330, 38);
+                        spawnFloatingText(o.x, o.y - 160, 'ENERGY BLAST!! -' + (Math.round(dmg * 10) / 10), '#0284c7', 1.5);
+                        hitstopFrames = 8; impactFlashFrames = 4; camera.triggerShake(24);
+                    } else if (b.dist > R_U() + 260 || b.age > 200 || b.x < leftWall - 200 || b.x > rightWall + 200) {
+                        b.done = true; boom(b.x, b.y, 120, 20);
+                    }
+                }
+                // khống chế
+                for (let i = locks.length - 1; i >= 0; i--) {
+                    const L = locks[i], t = L.target;
+                    const ok = L.alive() && t && t.hp > 0 && t.state !== 'knockdown' && !t.frozen && L.age++ < 600;
+                    if (!ok) { releaseLock(L); locks.splice(i, 1); continue; }
+                    if (t.state === 'held') continue;
+                    if (t.state === 'cast' && t.cancelCast) t.cancelCast();
+                    t.state = 'hitstun'; t.stateTimer = Math.max(t.stateTimer || 0, 8); t.vx = 0; t.attackPhase = 'none'; t.heldBy = t.heldBy;
+                }
+                for (let i = booms.length - 1; i >= 0; i--) { booms[i].age++; if (booms[i].age > booms[i].life) booms.splice(i, 1); }
+            }
+            const _upd66 = updateProjectiles;
+            updateProjectiles = function () { _upd66.apply(this, arguments); updateU66(); };
+
+            // ---------- I · ENERGY BEAM: animation đưa tay + nổ cuối ----------
+            const _uc66 = SP.updateCast;
+            SP.updateCast = function (opp) {
+                const type = this.castType, b0 = this.beam;
+                const r = _uc66.call(this, opp);
+                if (type === 'kame' && this.charId === 'energy' && !this.castType && b0 && b0.hit && opp) {
+                    const dir = this.facing || 1;
+                    boom(opp.x, opp.y - 70, 300, 38);
+                    if (opp.hp > 0) {
+                        opp.heldBy = null; opp.state = 'knockdown'; opp.stateTimer = 52; opp.grounded = false;
+                        opp.vx = dir * KB_5(); opp.vy = -15; opp.scaleX = 0.7; opp.scaleY = 1.3;       // chỉ hất văng 1/5 map, KHÔNG thêm sát thương
+                    }
+                    hitstopFrames = Math.max(hitstopFrames, 6); impactFlashFrames = 3; camera.triggerShake(20);
+                    spawnFloatingText(opp.x, opp.y - 150, 'NỔ NĂNG LƯỢNG!', '#0ea5e9', 1.3);
+                }
+                return r;
+            };
+
+            // ---------- O · SPIRIT BOMB: nhảy thật + cầu lớn dần mượt + stun 1/4 map ----------
+            const _bomb66 = CASTS.bomb;
+            CASTS.bomb = function (s, opp) {
+                _bomb66(s, opp);
+                if (s.charId !== 'energy' || s.castType !== 'bomb') return;
+                const t = s.castTimer, B = s._spiritBomb42;
+                if (t === 1 && opp && opp.hp > 0 && Math.abs(opp.x - s.x) <= WORLD_S() / 4) {          // chỉ stun nếu trong 1/4 map lúc kích hoạt
+                    if (opp.state === 'cast' && opp.cancelCast) opp.cancelCast();
+                    addLock({ owner: s, target: opp, alive: () => s.castType === 'bomb' && s.state === 'cast' && s.castTimer <= 113 });
+                    spawnFloatingText(opp.x, opp.y - 150, 'STUN!', '#0ea5e9', 1.2);
+                }
+                if (B && t <= 20) {
+                    if (t <= 8) { s.y = B.baseY; }                                  // cúi người lấy đà (đứng trên đất)
+                    else {                                                           // đạp đất bật nhảy: quỹ đạo nhảy (nhanh rồi chậm dần)
+                        const p = (t - 8) / 12;
+                        s.y = B.baseY - 225 * (1 - (1 - p) * (1 - p));
+                        if (t === 9) { spawnDust(s.x, B.baseY, 12, 0); camera.triggerShake(4); s.scaleX = 0.8; s.scaleY = 1.3; }
+                    }
+                }
+                if (B && t >= 51 && t <= 112) B.radius = 2 + 193 * ((t - 50) / 62);   // lớn dần đều, không nhảy cỡ
+            };
+
+            // ---------- tư thế ----------
+            const _gcp66 = SP.getCastPose;
+            SP.getCastPose = function () {
+                if (this.charId === 'energy') {
+                    const t = this.castTimer || 0;
+                    if (this.castType === 'blast' && this._blastSeq) return blastPose(this, t);
+                    if (this.castType === 'kame' && !this.beam) return kamePose(this, t);
+                    if (this.castType === 'bomb' && t <= 20) return bombPose(this, t);
+                }
+                return _gcp66.call(this);
+            };
+            const SW = (p) => { const o = Object.assign({}, p); ['Shoulder', 'Elbow', 'Hand'].forEach(n => ['X', 'Y'].forEach(a => { const l = 'l' + n + a, r = 'r' + n + a; const tmp = o[l]; o[l] = o[r]; o[r] = tmp; })); return o; };
+            const ANT_R = { hipX: -6, hipY: -44, neckX: -12, neckY: -88, headX: -14, headY: -108, lShoulderX: -10, lShoulderY: -84, rShoulderX: -14, rShoulderY: -84, lElbowX: 10, lElbowY: -74, lHandX: 24, lHandY: -80, rElbowX: -34, rElbowY: -78, rHandX: -28, rHandY: -86, lKneeX: -16, lKneeY: -22, lFootX: -24, lFootY: 0, rKneeX: 14, rKneeY: -22, rFootX: 20, rFootY: 0 };
+            const EXT_R = { hipX: 10, hipY: -44, neckX: 22, neckY: -86, headX: 28, headY: -106, lShoulderX: 18, lShoulderY: -82, rShoulderX: 24, rShoulderY: -82, lElbowX: -6, lElbowY: -66, lHandX: -18, lHandY: -56, rElbowX: 52, rElbowY: -82, rHandX: 84, rHandY: -82, lKneeX: -10, lKneeY: -22, lFootX: -26, lFootY: 0, rKneeX: 26, rKneeY: -22, rFootX: 34, rFootY: 0 };
+            const BOTH = { hipX: 6, hipY: -44, neckX: 14, neckY: -90, headX: 18, headY: -110, lShoulderX: 12, lShoulderY: -86, rShoulderX: 12, rShoulderY: -86, lElbowX: 38, lElbowY: -80, lHandX: 62, lHandY: -76, rElbowX: 40, rElbowY: -82, rHandX: 66, rHandY: -76, lKneeX: -10, lKneeY: -22, lFootX: -28, lFootY: 0, rKneeX: 24, rKneeY: -22, rFootX: 36, rFootY: 0 };
+            const PUSH = { hipX: 16, hipY: -40, neckX: 34, neckY: -80, headX: 42, headY: -98, lShoulderX: 30, lShoulderY: -78, rShoulderX: 30, rShoulderY: -78, lElbowX: 66, lElbowY: -74, lHandX: 100, lHandY: -74, rElbowX: 68, rElbowY: -76, rHandX: 104, rHandY: -72, lKneeX: -8, lKneeY: -20, lFootX: -30, lFootY: 0, rKneeX: 34, rKneeY: -20, rFootX: 46, rFootY: 0 };
+            function blastPose(s, t) {
+                const S = s._blastSeq;
+                if (S.phase === 2 || (S.phase === 3 && S.released)) {
+                    const p = S.p, st = S.startPose || full(s, EXT_R);
+                    if (p < 22) return mix(s, st, full(s, BOTH), ease(p / 22));
+                    if (p < 90) return full(s, BOTH);
+                    return mix(s, full(s, BOTH), full(s, PUSH), ease((p - 90) / 8));
+                }
+                const i = Math.min(3, Math.floor((t - 1) / 12)), u = (t - 1) % 12;
+                const left = (i % 2 === 1);
+                const A = full(s, left ? SW(ANT_R) : ANT_R), E = full(s, left ? SW(EXT_R) : EXT_R);
+                if (t > 48) return E;
+                return u < 5 ? A : E;
+            }
+            const KCH = { hipX: -10, hipY: -40, neckX: -8, neckY: -84, headX: -10, headY: -104, lShoulderX: -8, lShoulderY: -80, rShoulderX: -8, rShoulderY: -80, lElbowX: -24, lElbowY: -66, lHandX: -16, lHandY: -62, rElbowX: -20, rElbowY: -70, rHandX: -10, rHandY: -68, lKneeX: -18, lKneeY: -22, lFootX: -30, lFootY: 0, rKneeX: 20, rKneeY: -22, rFootX: 32, rFootY: 0 };
+            const KEX = { hipX: 6, hipY: -40, neckX: 18, neckY: -84, headX: 24, headY: -104, lShoulderX: 14, lShoulderY: -80, rShoulderX: 14, rShoulderY: -80, lElbowX: 36, lElbowY: -76, lHandX: 60, lHandY: -72, rElbowX: 38, rElbowY: -80, rHandX: 64, rHandY: -74, lKneeX: -14, lKneeY: -22, lFootX: -30, lFootY: 0, rKneeX: 22, rKneeY: -22, rFootX: 36, rFootY: 0 };
+            function kamePose(s, t) {
+                if (t <= 5) return mix(s, s.getDefaultPose(), full(s, KCH), ease(t / 5));      // từ tư thế chiến đấu -> thu tay
+                return mix(s, full(s, KCH), full(s, KEX), ease((t - 5) / 21));                // từ từ đưa hai tay ra trước (xong đúng lúc bắn t=26)
+            }
+            const O_CR = { hipX: -4, hipY: -26, neckX: 16, neckY: -62, headX: 24, headY: -80, lShoulderX: 12, lShoulderY: -58, rShoulderX: 12, rShoulderY: -58, lElbowX: -6, lElbowY: -40, lHandX: -26, lHandY: -30, rElbowX: 0, rElbowY: -40, rHandX: -20, rHandY: -26, lKneeX: 6, lKneeY: -14, lFootX: -16, lFootY: 0, rKneeX: 30, rKneeY: -14, rFootX: 20, rFootY: 0 };
+            const O_PU = { hipX: 2, hipY: -50, neckX: 6, neckY: -98, headX: 8, headY: -118, lShoulderX: -4, lShoulderY: -92, rShoulderX: 4, rShoulderY: -92, lElbowX: -12, lElbowY: -114, lHandX: -16, lHandY: -144, rElbowX: 14, rElbowY: -114, rHandX: 18, rHandY: -144, lKneeX: -6, lKneeY: -25, lFootX: -8, lFootY: -2, rKneeX: 6, rKneeY: -25, rFootX: 8, rFootY: -2 };
+            const O_TK = { hipX: 2, hipY: -52, neckX: 6, neckY: -100, headX: 8, headY: -120, lShoulderX: -4, lShoulderY: -94, rShoulderX: 4, rShoulderY: -94, lElbowX: -16, lElbowY: -120, lHandX: -20, lHandY: -152, rElbowX: 18, rElbowY: -120, rHandX: 22, rHandY: -152, lKneeX: 12, lKneeY: -42, lFootX: -4, lFootY: -26, rKneeX: 24, rKneeY: -44, rFootX: 10, rFootY: -28 };
+            function bombPose(s, t) {
+                if (t <= 8) return mix(s, s.getDefaultPose(), full(s, O_CR), ease(t / 8));           // cúi người, gập gối, thân nghiêng
+                if (t <= 11) return mix(s, full(s, O_CR), full(s, O_PU), (t - 8) / 3);               // đạp mạnh hai chân, vung tay lên
+                const q = (t - 11) / 9;
+                return mix(s, full(s, O_PU), full(s, O_TK), Math.sin(q * Math.PI));                 // co chân khi bay lên
+            }
+
+            // ---------- hình ảnh ----------
+            const _dgs66 = drawGlowSphere;
+            let supp66 = [];
+            drawGlowSphere = function (ctx, x, y, r) {
+                for (let i = 0; i < supp66.length; i++) if (Math.abs(supp66[i][0] - x) < 0.6 && Math.abs(supp66[i][1] - y) < 0.6) return;
+                return _dgs66.apply(this, arguments);
+            };
+            function glowDisc(c, x, y, r, a) {
+                const g = c.createRadialGradient(x, y, 0, x, y, r);
+                g.addColorStop(0, 'rgba(255,255,255,' + a + ')'); g.addColorStop(0.35, 'rgba(165,243,252,' + (a * .85) + ')');
+                g.addColorStop(0.7, 'rgba(56,189,248,' + (a * .45) + ')'); g.addColorStop(1, 'rgba(37,99,235,0)');
+                c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill();
+            }
+            function zig(c, x1, y1, x2, y2, amp, n) {
+                c.beginPath(); c.moveTo(x1, y1);
+                for (let k = 1; k < n; k++) { const f = k / n; c.lineTo(lerpN(x1, x2, f) + rr(-amp, amp), lerpN(y1, y2, f) + rr(-amp, amp)); }
+                c.lineTo(x2, y2); c.stroke();
+            }
+            function drawShot(c, h) {
+                const sc = Math.min(1, h.age / 5), r = h.r * sc, f = Math.sign(h.vx) || 1;
+                c.save(); c.translate(h.x, h.y); c.scale(f, 1); c.globalCompositeOperation = 'lighter';
+                const tl = 150 * sc;
+                const tg = c.createLinearGradient(-tl, 0, 0, 0);
+                tg.addColorStop(0, 'rgba(14,165,233,0)'); tg.addColorStop(0.5, 'rgba(34,211,238,.55)'); tg.addColorStop(1, 'rgba(224,247,255,.95)');
+                c.fillStyle = tg; c.beginPath(); c.moveTo(0, -r * .95); c.lineTo(-tl, -r * .12); c.lineTo(-tl, r * .12); c.lineTo(0, r * .95); c.closePath(); c.fill();
+                c.lineCap = 'round';
+                for (let k = 0; k < 7; k++) { const y = rr(-r * .9, r * .9), l = rr(40, 130) * sc; c.strokeStyle = k % 2 ? 'rgba(165,243,252,.8)' : 'rgba(255,255,255,.9)'; c.lineWidth = rr(1.5, 3.5); c.beginPath(); c.moveTo(-rr(0, 14), y); c.lineTo(-l, y * 0.5); c.stroke(); }
+                glowDisc(c, 0, 0, r * 2.6, .75);
+                const g = c.createRadialGradient(0, 0, 0, 0, 0, r * 1.15);
+                g.addColorStop(0, '#ffffff'); g.addColorStop(0.5, '#e0f7ff'); g.addColorStop(0.85, '#38bdf8'); g.addColorStop(1, 'rgba(37,99,235,0)');
+                c.fillStyle = g; c.beginPath(); c.arc(0, 0, r * 1.15, 0, TAU); c.fill();
+                c.strokeStyle = 'rgba(224,247,255,.95)'; c.lineWidth = 2;
+                for (let k = 0; k < 3; k++) { const a = Math.random() * TAU; zig(c, Math.cos(a) * r * .3, Math.sin(a) * r * .3, Math.cos(a) * r * 1.9, Math.sin(a) * r * 1.9, 5, 4); }
+                c.fillStyle = '#ffffff';
+                for (let k = 0; k < 5; k++) { c.beginPath(); c.arc(rr(-r * 2, r * .8), rr(-r * 1.2, r * 1.2), rr(1, 2.6), 0, TAU); c.fill(); }
+                c.restore();
+            }
+            function drawOrb(c, x, y, r, charge) {
+                if (r <= 0) return;
+                const tm = performance.now() * 0.001;
+                c.save(); c.globalCompositeOperation = 'lighter'; c.shadowColor = '#38bdf8'; c.shadowBlur = 30;
+                glowDisc(c, x, y, r * 2.1, .8);
+                const g = c.createRadialGradient(x - r * .15, y - r * .2, 1, x, y, r);
+                g.addColorStop(0, '#ffffff'); g.addColorStop(0.45, '#cffafe'); g.addColorStop(0.8, '#22d3ee'); g.addColorStop(1, 'rgba(37,99,235,.25)');
+                c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill();
+                c.shadowBlur = 0; c.lineCap = 'round';
+                c.strokeStyle = 'rgba(255,255,255,.9)'; c.lineWidth = Math.max(2, r * .05);
+                c.beginPath(); c.arc(x, y, r * .8, tm * 3, tm * 3 + Math.PI * 1.4); c.stroke();
+                c.strokeStyle = 'rgba(125,211,252,.9)'; c.lineWidth = Math.max(1.5, r * .035);
+                c.beginPath(); c.arc(x, y, r * .6, -tm * 4, -tm * 4 + Math.PI * 1.2); c.stroke();
+                c.strokeStyle = 'rgba(224,247,255,.95)'; c.lineWidth = 2;
+                for (let k = 0; k < 6; k++) { const a = Math.random() * TAU; zig(c, x + Math.cos(a) * r * .4, y + Math.sin(a) * r * .4, x + Math.cos(a) * r * 1.5, y + Math.sin(a) * r * 1.5, r * .12 + 2, 5); }
+                c.restore();
+            }
+            function drawBoom(c, e) {
+                const p = e.age / e.life, R = e.R;
+                c.save(); c.globalCompositeOperation = 'lighter';
+                c.globalAlpha = Math.max(0, 1 - p);
+                glowDisc(c, e.x, e.y, R * (0.3 + 0.7 * Math.sqrt(p)), 1);
+                c.strokeStyle = '#ffffff'; c.lineWidth = 18 * (1 - p) + 2; c.beginPath(); c.arc(e.x, e.y, R * Math.pow(p, 0.6) * 0.9, 0, TAU); c.stroke();
+                c.strokeStyle = '#22d3ee'; c.lineWidth = 12 * (1 - p) + 1; c.beginPath(); c.arc(e.x, e.y, R * Math.pow(p, 0.5), 0, TAU); c.stroke();
+                c.strokeStyle = '#e0f7ff'; c.lineWidth = 3; c.lineCap = 'round';
+                for (let k = 0; k < 16; k++) { const a = k * TAU / 16 + e.x * 0.01, r1 = R * p * .35, r2 = R * (p * .6 + .35 * p * p); c.beginPath(); c.moveTo(e.x + Math.cos(a) * r1, e.y + Math.sin(a) * r1); c.lineTo(e.x + Math.cos(a) * r2, e.y + Math.sin(a) * r2); c.stroke(); }
+                c.restore();
+            }
+            // Energy Beam mới: dày gấp 2 lần Kamehameha cũ (20 -> 40 nửa bề dày)
+            drawKameBeam = function (ctx, s) {
+                const b = s.beam;
+                if (!b || b.len < 2) return;
+                const nowT = performance.now();
+                let scale = 1;
+                if (!b.hit) scale = Math.max(0.1, Math.min(1, (b.endAt - nowT) / 150));
+                const pulse = 1 + Math.sin(nowT * 0.05) * 0.08;
+                const hw = 40 * pulse * scale, len = b.len;
+                ctx.save();
+                ctx.translate(s.x + s.facing * 50, s.y - 72);
+                ctx.scale(s.facing, 1);
+                ctx.globalCompositeOperation = 'lighter';
+                ctx.shadowColor = '#2563eb'; ctx.shadowBlur = 60;
+                const og = ctx.createLinearGradient(0, -hw * 2, 0, hw * 2);
+                og.addColorStop(0, 'rgba(30,64,255,0)'); og.addColorStop(0.2, 'rgba(59,108,255,.55)'); og.addColorStop(0.4, 'rgba(34,232,242,.85)');
+                og.addColorStop(0.5, 'rgba(255,255,255,1)'); og.addColorStop(0.6, 'rgba(34,232,242,.85)'); og.addColorStop(0.8, 'rgba(59,108,255,.55)'); og.addColorStop(1, 'rgba(30,64,255,0)');
+                ctx.fillStyle = og; ctx.fillRect(0, -hw * 2, len, hw * 4);
+                ctx.shadowBlur = 0;
+                ctx.fillStyle = 'rgba(34,232,242,.8)';
+                ctx.beginPath(); ctx.moveTo(0, -hw * .85);
+                for (let x = 0; x <= len; x += 14) ctx.lineTo(x, -hw * .85 - Math.random() * 12 * scale);
+                ctx.lineTo(len, hw * .85);
+                for (let x = len; x >= 0; x -= 14) ctx.lineTo(x, hw * .85 + Math.random() * 12 * scale);
+                ctx.closePath(); ctx.fill();
+                const cg = ctx.createLinearGradient(0, -hw * .6, 0, hw * .6);
+                cg.addColorStop(0, 'rgba(165,243,252,.7)'); cg.addColorStop(0.5, 'rgba(255,255,255,1)'); cg.addColorStop(1, 'rgba(165,243,252,.7)');
+                ctx.fillStyle = cg; ctx.fillRect(0, -hw * .6, len, hw * 1.2);
+                ctx.fillStyle = '#ffffff'; ctx.fillRect(0, -hw * .22, len, hw * .44);
+                ctx.lineCap = 'round';
+                const tt = nowT * 0.9;
+                for (let k = 0; k < 12; k++) {
+                    const x0 = ((tt + k * len / 12) % (len + 120)) - 120, yy = ((k * 53) % 100 / 100 - .5) * hw * 1.5;
+                    ctx.strokeStyle = k % 2 ? 'rgba(224,247,255,.85)' : 'rgba(255,255,255,.95)'; ctx.lineWidth = 2 + (k % 3);
+                    ctx.beginPath(); ctx.moveTo(Math.max(0, x0), yy); ctx.lineTo(Math.min(len, x0 + 60 + (k % 4) * 25), yy); ctx.stroke();
+                }
+                ctx.strokeStyle = 'rgba(224,247,255,.9)'; ctx.lineWidth = 2;
+                for (let k = 0; k < 3; k++) {
+                    ctx.beginPath(); let yy = rr(-hw, hw); ctx.moveTo(0, yy);
+                    for (let x = 30; x <= len; x += 30) { yy = clamp(yy + rr(-hw * .5, hw * .5), -hw * 1.2, hw * 1.2); ctx.lineTo(x, yy); }
+                    ctx.stroke();
+                }
+                ctx.fillStyle = '#ffffff';
+                for (let k = 0; k < 14; k++) { ctx.beginPath(); ctx.arc(rr(0, len), rr(-hw * 1.8, hw * 1.8), rr(1, 3), 0, TAU); ctx.fill(); }
+                const hr = 58 * pulse * scale;
+                glowDisc(ctx, len, 0, hr * 2.4, .9);
+                ctx.fillStyle = '#22e8f2';
+                for (let i = 0; i < 20; i++) {
+                    const ang = Math.PI * 0.5 + (i / 19) * Math.PI, tipLen = hr * (1.2 + Math.random() * .7);
+                    ctx.beginPath(); ctx.moveTo(len + Math.cos(ang - .14) * hr * .85, Math.sin(ang - .14) * hr * .85);
+                    ctx.lineTo(len + Math.cos(ang) * tipLen, Math.sin(ang) * tipLen); ctx.lineTo(len + Math.cos(ang + .14) * hr * .85, Math.sin(ang + .14) * hr * .85);
+                    ctx.closePath(); ctx.fill();
+                }
+                const hg = ctx.createRadialGradient(len, 0, 0, len, 0, hr);
+                hg.addColorStop(0, '#ffffff'); hg.addColorStop(.55, '#ffffff'); hg.addColorStop(1, 'rgba(79,232,245,.3)');
+                ctx.fillStyle = hg; ctx.beginPath(); ctx.arc(len, 0, hr, 0, TAU); ctx.fill();
+                glowDisc(ctx, 0, 0, 80 * pulse * scale, .95);
+                ctx.restore();
+            };
+            const _dse66 = drawSkillEffects;
+            drawSkillEffects = function (c) {
+                supp66 = [];
+                [player, bot].forEach(s => {
+                    if (!s || s.charId !== 'energy' || s.state !== 'cast') return;
+                    if (s.castType === 'kame' && !s.beam) supp66.push([s.x - s.facing * 12, s.y - 66]);
+                    if (s.castType === 'bomb' && s.castTimer <= 56) supp66.push([s.x, s.y - 185]);
+                });
+                try { _dse66.apply(this, arguments); } finally { supp66 = []; }
+                // sạc Energy Beam giữa hai tay (lớn dần theo animation đưa tay)
+                [player, bot].forEach(s => {
+                    if (!s || s.charId !== 'energy' || s.state !== 'cast' || s.castType !== 'kame' || s.beam) return;
+                    const t = s.castTimer; if (t < 3) return;
+                    const a = handPos(s, 'l'), b = handPos(s, 'r');
+                    const r = 6 + (t / 26) * 26;
+                    c.save(); c.globalCompositeOperation = 'lighter'; glowDisc(c, (a.x + b.x) / 2, (a.y + b.y) / 2, r * 1.6, .95); c.restore();
+                });
+                seqs.forEach(S => { if (S.orbR > 0 && !S.released) drawOrb(c, S.cx, S.cy, S.orbR); });
+                shots.forEach(h => { if (!h.done) drawShot(c, h); });
+                orbs.forEach(o => { if (!o.done) drawOrb(c, o.x, o.y, o.r); });
+                booms.forEach(e => drawBoom(c, e));
+            };
+
+            // ---------- dọn trạng thái khi reset ----------
+            function clear66() { shots.length = 0; seqs.length = 0; orbs.length = 0; locks.length = 0; booms.length = 0; }
+            if (typeof resetSkills === 'function') { const _rs66 = resetSkills; resetSkills = function () { clear66(); return _rs66.apply(this, arguments); }; }
+            if (typeof resetFighters === 'function') { const _rf66 = resetFighters; resetFighters = function () { clear66(); return _rf66.apply(this, arguments); }; }
+
+            // ---------- mô tả chiêu trong menu ----------
+            try {
+                const sk = CHARACTERS.energy.skillText;
+                sk.forEach((t, i) => {
+                    if (t.startsWith('U ·') && t.indexOf('4 chưởng') < 0) sk[i] = 'U · Energy Blast (4 chưởng luân phiên + cầu năng lượng nổ, tầm 1/3 map)';
+                    if (t.startsWith('I ·') && t.indexOf('Energy Beam') < 0) sk[i] = 'I · Energy Beam (tầm 1/3 map, nổ hất văng 1/5 map khi kết thúc)';
+                });
+            } catch (e) { }
+            console.info('[UPD6.6] Energy U/I/O upgrade loaded.');
         })();
 
     })();
